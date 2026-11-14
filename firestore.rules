@@ -1,0 +1,165 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function staff() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+
+    function owns(order) {
+      return signedIn() && request.auth.uid == order.ownerId;
+    }
+
+    function terminal(order) {
+      return order.status in ['completed', 'rejected'];
+    }
+
+    function canRevise(order) {
+      return order.status in ['pending', 'accepted'];
+    }
+
+    function text(value) {
+      return value is string && value.matches('(?s).*[^\\s].*');
+    }
+
+    function instant(value) {
+      return value is string &&
+        value.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3,6}Z');
+    }
+
+    function positiveInt(value) {
+      return value is int && value > 0;
+    }
+
+    function validRate(rate) {
+      return rate is map && rate.keys().hasOnly(['blackAndWhite', 'color']) &&
+        positiveInt(rate.blackAndWhite) && rate.blackAndWhite <= 999999999 &&
+        positiveInt(rate.color) && rate.color <= 999999999;
+    }
+
+    function currentRate(size) {
+      let path = /databases/$(database)/documents/settings/rates;
+      let defaults = {
+        'short': {'blackAndWhite': 3, 'color': 10},
+        'a4': {'blackAndWhite': 4, 'color': 12},
+        'long': {'blackAndWhite': 5, 'color': 15}
+      };
+      return exists(path) ? get(path).data[size] : defaults[size];
+    }
+
+    function validDraft(draft) {
+      return draft is map &&
+        draft.keys().hasOnly([
+          'fileName', 'pageCount', 'pages', 'colorPages', 'paperSize', 'mode',
+          'doubleSided', 'copies', 'instructions', 'customerName', 'phone',
+          'preferredPickup'
+        ]) &&
+        draft.fileName is string && draft.fileName.lower().matches('.+[.]pdf') &&
+        positiveInt(draft.pageCount) &&
+        draft.pages is list && draft.pages.size() > 0 &&
+        draft.pages.size() <= draft.pageCount && draft.pages.size() <= 10000 &&
+        draft.pages.size() == draft.pages.toSet().size() &&
+        draft.colorPages is list &&
+        draft.colorPages.size() == draft.colorPages.toSet().size() &&
+        draft.pages.hasAll(draft.colorPages) &&
+        draft.paperSize in ['short', 'a4', 'long'] &&
+        (
+          (draft.mode == 'blackAndWhite' && draft.colorPages.size() == 0) ||
+          (draft.mode == 'color' && draft.colorPages.size() == draft.pages.size()) ||
+          (draft.mode == 'mixed' && draft.colorPages.size() > 0)
+        ) &&
+        draft.doubleSided is bool && positiveInt(draft.copies) &&
+        draft.copies <= 9999 &&
+        draft.instructions is string && text(draft.customerName) &&
+        text(draft.phone) && instant(draft.preferredPickup);
+    }
+
+    function validQuote(quote, draft) {
+      return quote is map &&
+        quote.keys().hasOnly(['rate', 'blackAndWhitePages', 'colorPages', 'copies']) &&
+        validRate(quote.rate) && quote.rate == currentRate(draft.paperSize) &&
+        quote.copies is int && quote.copies == draft.copies &&
+        quote.colorPages is int && quote.colorPages == draft.colorPages.size() &&
+        quote.blackAndWhitePages is int &&
+        quote.blackAndWhitePages == draft.pages.size() - draft.colorPages.size();
+    }
+
+    function validNewOrder(id, order) {
+      return order.keys().hasOnly([
+          'id', 'ownerId', 'draft', 'quote', 'createdAt', 'status',
+          'confirmedPickup', 'revisedTotal', 'revisionReason',
+          'revisionApproved', 'rejectionReason', 'paid', 'deleting'
+        ]) &&
+        order.id == id && id.matches('PP-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}') &&
+        order.status == 'pending' && instant(order.createdAt) &&
+        order.confirmedPickup == null && order.revisedTotal == null &&
+        order.revisionReason == null && order.revisionApproved == false &&
+        order.rejectionReason == null && order.paid == false &&
+        order.deleting == false &&
+        validDraft(order.draft) && validQuote(order.quote, order.draft);
+    }
+
+    function customerApproval(before, after, changed) {
+      return owns(before) && !staff() && canRevise(before) &&
+        before.revisedTotal != null && before.revisionApproved == false &&
+        after.revisionApproved == true && changed.hasOnly(['revisionApproved']);
+    }
+
+    function staffUpdate(before, after, changed) {
+      return staff() && before.get('deleting', false) == false && (
+        (terminal(before) && after.deleting == true &&
+          changed.hasOnly(['deleting'])) ||
+        (canRevise(before) && positiveInt(after.revisedTotal) &&
+          after.revisedTotal != before.revisedTotal && text(after.revisionReason) &&
+          after.revisionApproved == false &&
+          changed.hasOnly(['revisedTotal', 'revisionReason', 'revisionApproved'])) ||
+        (before.status == 'pending' && after.status == 'accepted' &&
+          instant(after.confirmedPickup) && changed.hasOnly(['status', 'confirmedPickup'])) ||
+        (before.status == 'pending' && after.status == 'rejected' &&
+          text(after.rejectionReason) && changed.hasOnly(['status', 'rejectionReason'])) ||
+        (before.status == 'accepted' && after.status == 'printing' &&
+          (before.revisedTotal == null || before.revisionApproved == true) &&
+          changed.hasOnly(['status'])) ||
+        (before.status == 'printing' && after.status == 'readyForPickup' &&
+          changed.hasOnly(['status'])) ||
+        (before.status == 'readyForPickup' && after.status == 'completed' &&
+          after.paid == true && changed.hasOnly(['status', 'paid']))
+      );
+    }
+
+    match /orders/{id} {
+      allow read: if staff() || owns(resource.data);
+      allow create: if owns(request.resource.data) && !staff() &&
+        validNewOrder(id, request.resource.data);
+      allow update: if canUpdateOrder(resource.data, request.resource.data);
+      allow delete: if staff() && terminal(resource.data) &&
+        resource.data.deleting == true;
+    }
+
+    function canUpdateOrder(before, after) {
+      let changed = after.diff(before).affectedKeys();
+      return customerApproval(before, after, changed) ||
+        staffUpdate(before, after, changed);
+    }
+
+    match /settings/rates {
+      allow get: if signedIn();
+      allow create, update: if staff() && validRateTable(request.resource.data);
+    }
+
+    function validRateTable(rates) {
+      return rates.keys().hasOnly(['short', 'a4', 'long']) &&
+        validRate(rates.short) && validRate(rates.a4) && validRate(rates.long);
+    }
+
+    match /staff/{uid} {
+      // Firebase project admins provision staff documents through the console.
+      allow get: if signedIn() && request.auth.uid == uid;
+    }
+  }
+}

@@ -1,0 +1,44 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function owns(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function staff() {
+      return request.auth != null &&
+        firestore.exists(/databases/(default)/documents/staff/$(request.auth.uid));
+    }
+
+    function orderPath(id) {
+      return /databases/(default)/documents/orders/$(id);
+    }
+
+    function uncommitted(uid, id) {
+      let path = orderPath(id);
+      return !firestore.exists(path) || firestore.get(path).data.ownerId != uid;
+    }
+
+    function mayReadStaffPdf(uid, id) {
+      let order = firestore.get(orderPath(id)).data;
+      return order.ownerId == uid && order.get('deleting', false) == false;
+    }
+
+    function mayDeleteStaffPdf(uid, id) {
+      let order = firestore.get(orderPath(id)).data;
+      return order.ownerId == uid && order.deleting == true &&
+        order.status in ['completed', 'rejected'];
+    }
+
+    match /order-pdfs/{uid}/{id}/document.pdf {
+      allow get: if owns(uid) || (staff() && mayReadStaffPdf(uid, id));
+      allow create: if owns(uid) && id.matches('PP-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}') &&
+        request.resource.contentType == 'application/pdf' &&
+        request.resource.size > 0 && request.resource.size <= 20 * 1024 * 1024 &&
+        uncommitted(uid, id);
+      allow delete: if (owns(uid) && uncommitted(uid, id)) ||
+        (staff() && mayDeleteStaffPdf(uid, id));
+    }
+  }
+}

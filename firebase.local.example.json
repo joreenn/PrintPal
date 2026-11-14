@@ -1,0 +1,8 @@
+{
+  "PRINTPAL_FIREBASE": true,
+  "FIREBASE_PROJECT_ID": "your-project-id",
+  "FIREBASE_API_KEY": "your-android-api-key",
+  "FIREBASE_APP_ID": "1:1234567890:android:example",
+  "FIREBASE_MESSAGING_SENDER_ID": "1234567890",
+  "FIREBASE_STORAGE_BUCKET": "your-project-id.firebasestorage.app"
+}
