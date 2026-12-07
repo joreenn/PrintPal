@@ -16,24 +16,29 @@ class ShopAnalytics extends StatefulWidget {
 
 enum _Period {
   week(7, '7 days'),
-  month(30, '30 days');
+  month(30, '30 days'),
+  custom(null, 'Custom');
 
   const _Period(this.days, this.label);
-  final int days;
+  final int? days;
   final String label;
 }
 
 enum _Metric {
-  orders('Orders', 'Orders by day'),
-  paid('Payments', 'Paid totals by order date');
+  orders('Orders'),
+  paid('Payments');
 
-  const _Metric(this.label, this.heading);
+  const _Metric(this.label);
   final String label;
-  final String heading;
 
-  int value(_DailyTotals day) => switch (this) {
-    orders => day.orders,
-    paid => day.paid,
+  String heading({required bool daily}) => switch (this) {
+    orders => daily ? 'Orders by day' : 'Orders over time',
+    paid => 'Paid totals by order date',
+  };
+
+  int value(_DateTotals bucket) => switch (this) {
+    orders => bucket.orders,
+    paid => bucket.paid,
   };
 
   String format(MaterialLocalizations labels, int amount) => switch (this) {
@@ -42,38 +47,51 @@ enum _Metric {
   };
 }
 
-class _DailyTotals {
-  _DailyTotals(this.date);
+class _DateTotals {
+  _DateTotals(this.start, this.end);
 
-  final DateTime date;
+  final DateTime start;
+  final DateTime end;
   int orders = 0;
   int paid = 0;
 }
 
 class _AnalyticsTotals {
-  _AnalyticsTotals(List<PrintOrder> orders, int days, DateTime now) {
-    final dates = <DateTime, _DailyTotals>{};
-    for (var offset = days - 1; offset >= 0; offset--) {
-      final date = DateTime(now.year, now.month, now.day - offset);
-      dates[date] = _DailyTotals(date);
-    }
-    daily = dates.values.toList(growable: false);
+  _AnalyticsTotals(List<PrintOrder> orders, DateTimeRange range) {
+    final start = _calendarDay(range.start);
+    final days = _calendarDay(range.end).difference(start).inDays + 1;
+    const maxBars = 30;
+    daysPerBar = (days + maxBars - 1) ~/ maxBars;
+    activity = [
+      for (var offset = 0; offset < days; offset += daysPerBar)
+        _DateTotals(
+          start.add(Duration(days: offset)),
+          start.add(Duration(days: math.min(offset + daysPerBar, days) - 1)),
+        ),
+    ];
 
     for (final order in orders) {
       if (order.deleting) continue;
-      final day = dates[DateUtils.dateOnly(order.createdAt.toLocal())];
-      if (day == null) continue;
+      final day = _calendarDay(order.createdAt.toLocal());
+      final offset = day.difference(start).inDays;
+      if (offset < 0 || offset >= days) continue;
+      final bucket = activity[offset ~/ daysPerBar];
       received++;
-      day.orders++;
+      bucket.orders++;
       statuses.update(order.status, (count) => count + 1, ifAbsent: () => 1);
       if (order.paid && order.status == OrderStatus.completed) {
         paid += order.total;
-        day.paid += order.total;
+        bucket.paid += order.total;
       }
     }
   }
 
-  late final List<_DailyTotals> daily;
+  // Use UTC calendar dates to count local days across daylight saving changes.
+  static DateTime _calendarDay(DateTime date) =>
+      DateTime.utc(date.year, date.month, date.day);
+
+  late final List<_DateTotals> activity;
+  late final int daysPerBar;
   final statuses = <OrderStatus, int>{};
   int received = 0;
   int paid = 0;
@@ -81,19 +99,59 @@ class _AnalyticsTotals {
 
 class _ShopAnalyticsState extends State<ShopAnalytics> {
   _Period _period = _Period.week;
+  DateTimeRange? _customRange;
   _Metric _metric = _Metric.orders;
+
+  DateTimeRange _range(DateTime today) {
+    if (_period == _Period.custom) return _customRange!;
+    return DateTimeRange(
+      start: DateTime(today.year, today.month, today.day - _period.days! + 1),
+      end: today,
+    );
+  }
+
+  Future<void> _selectPeriod(Set<_Period> selection) async {
+    final period = selection.firstOrNull ?? _period;
+    if (period != _Period.custom) {
+      setState(() => _period = period);
+      return;
+    }
+
+    final today = DateUtils.dateOnly(DateTime.now());
+    final current = _customRange ?? _range(today);
+    var firstDate = DateTime(today.year - 1, today.month, today.day);
+    for (final order in widget.orders) {
+      final date = DateUtils.dateOnly(order.createdAt.toLocal());
+      if (date.isBefore(firstDate)) firstDate = date;
+    }
+    if (current.start.isBefore(firstDate)) firstDate = current.start;
+
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: firstDate,
+      lastDate: today,
+      initialDateRange: current.end.isAfter(today) ? null : current,
+      helpText: 'Analytics dates',
+      saveText: 'Apply',
+      confirmText: 'Apply',
+    );
+    if (!mounted || range == null) return;
+    setState(() {
+      _customRange = range;
+      _period = _Period.custom;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final labels = MaterialLocalizations.of(context);
-    final totals = _AnalyticsTotals(
-      widget.orders,
-      _period.days,
-      DateTime.now(),
-    );
-    final first = labels.formatShortMonthDay(totals.daily.first.date);
-    final last = labels.formatShortMonthDay(totals.daily.last.date);
+    final range = _range(DateUtils.dateOnly(DateTime.now()));
+    final totals = _AnalyticsTotals(widget.orders, range);
+    final dateFormat =
+        _period == _Period.custom || range.start.year != range.end.year
+        ? labels.formatShortDate
+        : labels.formatShortMonthDay;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
@@ -107,7 +165,10 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
           child: Text('Analytics', style: theme.textTheme.headlineMedium),
         ),
         const SizedBox(height: 4),
-        Text('$first – $last', style: theme.textTheme.bodyLarge),
+        Text(
+          _formatRange(range.start, range.end, dateFormat),
+          style: theme.textTheme.bodyLarge,
+        ),
         const SizedBox(height: 16),
         SegmentedButton<_Period>(
           segments: [
@@ -115,8 +176,9 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
               ButtonSegment(value: period, label: Text(period.label)),
           ],
           selected: {_period},
-          onSelectionChanged: (selected) =>
-              setState(() => _period = selected.single),
+          // Tapping the selected Custom segment should reopen the picker.
+          emptySelectionAllowed: true,
+          onSelectionChanged: _selectPeriod,
           showSelectedIcon: false,
           expandedInsets: EdgeInsets.zero,
           style: _segmentStyle,
@@ -125,13 +187,17 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
         _Summary(totals: totals),
         const SizedBox(height: 16),
         if (totals.received == 0)
-          const _Section(
+          _Section(
             title: 'No orders in this period',
-            child: Text('Orders will appear here once they are placed.'),
+            child: Text(
+              widget.orders.isEmpty
+                  ? 'Orders will appear here once they are placed.'
+                  : 'Choose another date range.',
+            ),
           )
         else ...[
           _Section(
-            title: _metric.heading,
+            title: _metric.heading(daily: totals.daysPerBar == 1),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -148,7 +214,11 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
                   style: _segmentStyle,
                 ),
                 const SizedBox(height: 20),
-                _ActivityChart(days: totals.daily, metric: _metric),
+                _ActivityChart(
+                  buckets: totals.activity,
+                  daysPerBar: totals.daysPerBar,
+                  metric: _metric,
+                ),
               ],
             ),
           ),
@@ -164,6 +234,14 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
     );
   }
 }
+
+String _formatRange(
+  DateTime start,
+  DateTime end,
+  String Function(DateTime) format,
+) => DateUtils.isSameDay(start, end)
+    ? format(start)
+    : '${format(start)} – ${format(end)}';
 
 const _segmentStyle = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(0, 48)),
@@ -276,9 +354,14 @@ class _Section extends StatelessWidget {
 }
 
 class _ActivityChart extends StatelessWidget {
-  const _ActivityChart({required this.days, required this.metric});
+  const _ActivityChart({
+    required this.buckets,
+    required this.daysPerBar,
+    required this.metric,
+  });
 
-  final List<_DailyTotals> days;
+  final List<_DateTotals> buckets;
+  final int daysPerBar;
   final _Metric metric;
 
   @override
@@ -286,7 +369,7 @@ class _ActivityChart extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final labels = MaterialLocalizations.of(context);
-    final values = days.map(metric.value).toList(growable: false);
+    final values = buckets.map(metric.value).toList(growable: false);
     final peak = values.reduce(math.max);
     if (peak == 0) {
       return const Padding(
@@ -296,6 +379,9 @@ class _ActivityChart extends StatelessWidget {
     }
     final middle = (peak / 2).ceil();
     final ceiling = peak == 1 ? 1 : middle * 2;
+    final formatAxisDate = buckets.first.start.year == buckets.last.end.year
+        ? labels.formatShortMonthDay
+        : labels.formatShortDate;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -385,48 +471,62 @@ class _ActivityChart extends StatelessWidget {
                 TableRow(
                   children: [
                     const SizedBox.shrink(),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            labels.formatShortMonthDay(days.first.date),
+                    if (buckets.length == 1)
+                      Center(child: Text(formatAxisDate(buckets.single.start)))
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(formatAxisDate(buckets.first.start)),
                           ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            labels.formatShortMonthDay(
-                              days[days.length ~/ 2].date,
+                          if (buckets.length > 2)
+                            Expanded(
+                              child: Text(
+                                formatAxisDate(
+                                  buckets[buckets.length ~/ 2].start,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
                             ),
-                            textAlign: TextAlign.center,
+                          Expanded(
+                            child: Text(
+                              formatAxisDate(buckets.last.end),
+                              textAlign: TextAlign.end,
+                            ),
                           ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            labels.formatShortMonthDay(days.last.date),
-                            textAlign: TextAlign.end,
-                          ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
                   ],
                 ),
               ],
             ),
           ),
         ),
+        if (daysPerBar > 1) ...[
+          const SizedBox(height: 8),
+          Text('Each bar groups up to $daysPerBar days.'),
+        ],
         const SizedBox(height: 4),
         ExpansionTile(
-          title: const Text('Daily breakdown'),
+          title: Text(daysPerBar == 1 ? 'Daily breakdown' : 'Date breakdown'),
           tilePadding: EdgeInsets.zero,
           shape: const Border(),
           collapsedShape: const Border(),
           children: [
-            for (final day in days)
+            for (final bucket in buckets)
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text(labels.formatFullDate(day.date)),
-                subtitle: Text(metric.format(labels, metric.value(day))),
+                title: Text(
+                  _formatRange(
+                    bucket.start,
+                    bucket.end,
+                    daysPerBar == 1
+                        ? labels.formatFullDate
+                        : labels.formatShortDate,
+                  ),
+                ),
+                subtitle: Text(metric.format(labels, metric.value(bucket))),
               ),
           ],
         ),
