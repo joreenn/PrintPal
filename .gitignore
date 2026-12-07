@@ -30,6 +30,9 @@ migrate_working_dir/
 .flutter-plugins-dependencies
 firebase.local.json
 google-services.json
+pdf-server/.env
+pdf-server/node_modules/
+pdf-server/*-service-account.json
 .firebase/
 firebase-debug.log
 firestore-debug.log

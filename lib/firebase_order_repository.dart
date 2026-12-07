@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import 'cloudinary_pdf_service.dart';
 import 'order_models.dart';
 import 'order_repository.dart';
 import 'order_store.dart' show OrderActionException;
@@ -12,18 +13,25 @@ import 'order_store.dart' show OrderActionException;
 class FirebaseOrderRepository implements OrderBackend {
   FirebaseOrderRepository({
     required FirebaseFirestore firestore,
-    required FirebaseStorage storage,
+    required FirebaseStorage? storage,
     required String uid,
     required bool isStaff,
-  }) : _firestore = firestore,
+    bool isGuest = false,
+    CloudinaryPdfService? cloudinary,
+  }) : assert(!isStaff || !isGuest),
+       _firestore = firestore,
        _storage = storage,
        _uid = uid,
-       _isStaff = isStaff;
+       _isStaff = isStaff,
+       _isGuest = isGuest,
+       _cloudinary = cloudinary;
 
   final FirebaseFirestore _firestore;
-  final FirebaseStorage _storage;
+  final FirebaseStorage? _storage;
   final String _uid;
   final bool _isStaff;
+  final bool _isGuest;
+  final CloudinaryPdfService? _cloudinary;
 
   CollectionReference<Map<String, dynamic>> get _orders =>
       _firestore.collection('orders');
@@ -31,16 +39,104 @@ class FirebaseOrderRepository implements OrderBackend {
   Query<Map<String, dynamic>> get _visibleOrders =>
       _isStaff ? _orders : _orders.where('ownerId', isEqualTo: _uid);
 
+  DocumentReference<Map<String, dynamic>> get _guestOrder =>
+      _firestore.collection('guestOrders').doc(_uid);
+
   DocumentReference<Map<String, dynamic>> get _rates =>
       _firestore.collection('settings').doc('rates');
 
-  Reference _pdf(String ownerId, String id) =>
-      _storage.ref('order-pdfs/$ownerId/$id/document.pdf');
+  Reference _pdf(String ownerId, String id) {
+    final storage = _storage;
+    if (storage == null) {
+      throw const OrderActionException('Firebase Storage is unavailable.');
+    }
+    return storage.ref('order-pdfs/$ownerId/$id/document.pdf');
+  }
 
   @override
   Future<OrderData> load() async {
-    final (orders, rates) = await (_visibleOrders.get(), _rates.get()).wait;
-    return (orders: _decodeOrders(orders), rates: _decodeRates(rates));
+    final (orders, rates) = await (_loadOrders(), _rates.get()).wait;
+    return (orders: orders, rates: _decodeRates(rates));
+  }
+
+  Future<List<PrintOrder>> _loadOrders() async {
+    if (!_isGuest) return _decodeOrders(await _visibleOrders.get());
+    final id = _guestOrderId(await _guestOrder.get());
+    return id == null ? [] : _decodeGuestOrder(await _orders.doc(id).get());
+  }
+
+  Stream<List<PrintOrder>> _watchOrders() {
+    if (!_isGuest) return _visibleOrders.snapshots().map(_decodeOrders);
+
+    return Stream.multi((controller) {
+      StreamSubscription<List<PrintOrder>>? trackedOrder;
+      var generation = 0;
+      String? trackedId;
+
+      void switchOrder(String? id) {
+        if (id == trackedId && trackedOrder != null) return;
+        trackedId = id;
+        final current = ++generation;
+        unawaited(trackedOrder?.cancel());
+        trackedOrder = null;
+        if (id == null) {
+          controller.add([]);
+          return;
+        }
+
+        trackedOrder = _orders
+            .doc(id)
+            .snapshots()
+            .map(_decodeGuestOrder)
+            .listen(
+              (orders) {
+                if (generation == current) controller.add(orders);
+              },
+              onError: (Object error, StackTrace stack) async {
+                // Firestore can revoke the old order listener before delivering
+                // the pointer's replacement event to the client.
+                if (generation != current) return;
+                if (error is FirebaseException &&
+                    error.code == 'permission-denied') {
+                  try {
+                    final latest = await _guestOrder.get(
+                      const GetOptions(source: Source.server),
+                    );
+                    if (generation != current) return;
+                    final latestId = _guestOrderId(latest);
+                    if (id != latestId) {
+                      switchOrder(latestId);
+                      return;
+                    }
+                  } catch (_) {
+                    // Report the original listener error if we cannot refresh.
+                  }
+                }
+                if (generation == current) controller.addError(error, stack);
+              },
+            );
+      }
+
+      final pointer = _guestOrder
+          .snapshots()
+          .map(_guestOrderId)
+          .listen(
+            switchOrder,
+            onError: (Object error, StackTrace stack) {
+              generation++;
+              unawaited(trackedOrder?.cancel());
+              trackedOrder = null;
+              controller.addError(error, stack);
+            },
+          );
+      controller.onCancel = () async {
+        generation++;
+        await Future.wait([
+          pointer.cancel(),
+          if (trackedOrder != null) trackedOrder!.cancel(),
+        ]);
+      };
+    });
   }
 
   @override
@@ -56,19 +152,16 @@ class FirebaseOrderRepository implements OrderBackend {
       }
     }
 
-    final orderUpdates = _visibleOrders
-        .snapshots()
-        .map(_decodeOrders)
-        .listen(
-          (value) {
-            orders = value;
-            emit();
-          },
-          onError: (Object error, StackTrace stack) {
-            orders = null;
-            controller.addError(error, stack);
-          },
-        );
+    final orderUpdates = _watchOrders().listen(
+      (value) {
+        orders = value;
+        emit();
+      },
+      onError: (Object error, StackTrace stack) {
+        orders = null;
+        controller.addError(error, stack);
+      },
+    );
     final rateUpdates = _rates
         .snapshots()
         .map(_decodeRates)
@@ -93,14 +186,36 @@ class FirebaseOrderRepository implements OrderBackend {
       throw const OrderActionException(pdfSizeError);
     }
 
+    if (_isGuest) {
+      final currentId = _guestOrderId(await _guestOrder.get());
+      if (currentId != null) {
+        _requireGuestOrderFinished(await _orders.doc(currentId).get());
+      }
+    }
+
     final document = _orders.doc(order.id);
-    final file = _pdf(_uid, order.id);
-    await file.putData(pdf, SettableMetadata(contentType: 'application/pdf'));
+    final cloudinary = _cloudinary;
     try {
+      if (cloudinary != null) {
+        await cloudinary.upload(order.id, pdf);
+      } else {
+        await _pdf(
+          _uid,
+          order.id,
+        ).putData(pdf, SettableMetadata(contentType: 'application/pdf'));
+      }
       await _firestore.runTransaction<void>((transaction) async {
         // The order is still private to the uploader until this write succeeds.
         // Collision and ownership checks also run in the security rules.
         final rates = _decodeRates(await transaction.get(_rates));
+        if (_isGuest) {
+          final currentId = _guestOrderId(await transaction.get(_guestOrder));
+          if (currentId != null) {
+            _requireGuestOrderFinished(
+              await transaction.get(_orders.doc(currentId)),
+            );
+          }
+        }
         final current = rates[order.draft.paperSize];
         final quoted = order.quote.rate;
         if (current.blackAndWhite != quoted.blackAndWhite ||
@@ -109,13 +224,22 @@ class FirebaseOrderRepository implements OrderBackend {
             'Rates changed. Reopen New Order to review the new prices.',
           );
         }
-        transaction.set(document, {...order.toJson(), 'ownerId': _uid});
+        transaction.set(document, {
+          ...order.toJson(),
+          'ownerId': _uid,
+          if (cloudinary != null) 'pdfBackend': 'cloudinary',
+        });
+        if (_isGuest) transaction.set(_guestOrder, {'orderId': order.id});
       });
     } catch (_) {
       try {
-        // Storage rules preserve the file if the order write actually committed.
-        await _deletePdf(file);
-      } on FirebaseException {
+        // The PDF backend preserves the file if the order write committed.
+        if (cloudinary != null) {
+          await cloudinary.delete(order.id);
+        } else {
+          await _deletePdf(_pdf(_uid, order.id));
+        }
+      } catch (_) {
         // Keep the original submission error.
       }
       rethrow;
@@ -148,22 +272,34 @@ class FirebaseOrderRepository implements OrderBackend {
     }
 
     final document = _orders.doc(id);
-    final ownerId = await _firestore.runTransaction<String?>((
-      transaction,
-    ) async {
-      final data = (await transaction.get(document)).data();
-      if (data == null) return null;
-      final order = PrintOrder.fromJson(data);
-      validate(order);
-      if (!order.deleting) {
-        transaction.update(document, {'deleting': true});
-      }
-      return data['ownerId'] as String;
-    });
-    if (ownerId == null) return;
+    final pdfLocation = await _firestore
+        .runTransaction<({String ownerId, bool cloudinary})?>((
+          transaction,
+        ) async {
+          final data = (await transaction.get(document)).data();
+          if (data == null) return null;
+          final order = PrintOrder.fromJson(data);
+          validate(order);
+          final usesCloudinary = data['pdfBackend'] == 'cloudinary';
+          final ownerId = data['ownerId'] as String;
+          if (usesCloudinary) {
+            _requireCloudinary();
+          } else {
+            _pdf(ownerId, id);
+          }
+          if (!order.deleting) {
+            transaction.update(document, {'deleting': true});
+          }
+          return (ownerId: ownerId, cloudinary: usesCloudinary);
+        });
+    if (pdfLocation == null) return;
 
     // A saved marker makes an interrupted deletion safe to retry.
-    await _deletePdf(_pdf(ownerId, id));
+    if (pdfLocation.cloudinary) {
+      await _requireCloudinary().delete(id);
+    } else {
+      await _deletePdf(_pdf(pdfLocation.ownerId, id));
+    }
     await document.delete();
   }
 
@@ -176,12 +312,19 @@ class FirebaseOrderRepository implements OrderBackend {
     if (data['deleting'] == true) {
       throw const OrderActionException('This order is being deleted.');
     }
+    if (data['pdfBackend'] == 'cloudinary') {
+      return _requireCloudinary().read(id);
+    }
     final pdf = await _pdf(data['ownerId'] as String, id).getData(maxPdfBytes);
     if (pdf == null) {
       throw const OrderActionException('The PDF could not be opened.');
     }
     return pdf;
   }
+
+  CloudinaryPdfService _requireCloudinary() =>
+      _cloudinary ??
+      (throw const OrderActionException('The PDF service is unavailable.'));
 
   Future<void> _deletePdf(Reference file) async {
     try {
@@ -194,23 +337,49 @@ class FirebaseOrderRepository implements OrderBackend {
   List<PrintOrder> _decodeOrders(QuerySnapshot<Map<String, dynamic>> snapshot) {
     final orders = <PrintOrder>[];
     for (final document in snapshot.docs) {
-      try {
-        final order = PrintOrder.fromJson(document.data());
-        if (_isStaff || !order.deleting) {
-          orders.add(order);
-        }
-      } catch (error) {
-        if (error is! TypeError &&
-            error is! FormatException &&
-            error is! ArgumentError) {
-          rethrow;
-        }
-        // Firestore rules cannot verify every element of a page-number list.
-        debugPrint('Unable to read Firestore order ${document.id}.');
-      }
+      final order = _decodeOrder(document);
+      if (order != null) orders.add(order);
     }
     orders.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return orders;
+  }
+
+  String? _guestOrderId(DocumentSnapshot<Map<String, dynamic>> snapshot) =>
+      snapshot.data()?['orderId'] as String?;
+
+  void _requireGuestOrderFinished(
+    DocumentSnapshot<Map<String, dynamic>> snapshot,
+  ) {
+    if (!snapshot.exists) return;
+    final status = snapshot.data()?['status'];
+    if (status != OrderStatus.completed.name &&
+        status != OrderStatus.rejected.name) {
+      throw const OrderActionException(
+        'Wait until your current order is finished before placing another.',
+      );
+    }
+  }
+
+  List<PrintOrder> _decodeGuestOrder(
+    DocumentSnapshot<Map<String, dynamic>> snapshot,
+  ) => [?_decodeOrder(snapshot)];
+
+  PrintOrder? _decodeOrder(DocumentSnapshot<Map<String, dynamic>> snapshot) {
+    final data = snapshot.data();
+    if (data == null) return null;
+    try {
+      final order = PrintOrder.fromJson(data);
+      return _isStaff || !order.deleting ? order : null;
+    } catch (error) {
+      if (error is! TypeError &&
+          error is! FormatException &&
+          error is! ArgumentError) {
+        rethrow;
+      }
+      // Firestore rules cannot verify every element of a page-number list.
+      debugPrint('Unable to read Firestore order ${snapshot.id}.');
+      return null;
+    }
   }
 
   RateTable _decodeRates(DocumentSnapshot<Map<String, dynamic>> snapshot) {

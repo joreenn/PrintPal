@@ -133,6 +133,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        icon: Icon(
+          Icons.delete_outline,
+          color: Theme.of(context).colorScheme.error,
+        ),
+        scrollable: true,
         title: const Text('Delete order?'),
         content: Text(
           'Order ${order.id} and its PDF will be permanently removed.',
@@ -145,6 +150,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
             ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete order'),
@@ -168,103 +174,136 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         builder: (context, _) {
           final order = widget.store.order(widget.orderId);
           if (order == null) {
-            return const Center(child: Text('This order could not be found.'));
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.search_off_outlined, size: 32),
+                    SizedBox(height: 12),
+                    Text('This order could not be found.'),
+                  ],
+                ),
+              ),
+            );
           }
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-                children: [
-                  _OrderHeader(order: order),
-                  if (_busy) const LinearProgressIndicator(),
-                  if (order.revisedTotal != null &&
-                      order.status != OrderStatus.rejected) ...[
-                    const SizedBox(height: 16),
-                    _RevisionCard(
-                      order: order,
-                      approve: widget.isStaff || order.revisionApproved || _busy
-                          ? null
-                          : () => _run(
-                              () => widget.store.approveRevision(
-                                order.id,
-                                order.revisedTotal!,
-                              ),
-                            ),
-                    ),
-                  ],
-                  if (!widget.isStaff &&
-                      order.status != OrderStatus.rejected) ...[
-                    const SizedBox(height: 16),
-                    _ProgressCard(order: order),
-                  ],
-                  if (widget.isStaff &&
-                      !order.deleting &&
-                      order.status != OrderStatus.rejected) ...[
-                    const SizedBox(height: 16),
-                    _staffActions(order),
-                  ],
-                  if (widget.isStaff &&
-                      (order.status == OrderStatus.completed ||
-                          order.status == OrderStatus.rejected)) ...[
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: _busy ? null : () => _delete(order),
-                        style: TextButton.styleFrom(
-                          foregroundColor: Theme.of(context).colorScheme.error,
-                        ),
-                        icon: const Icon(Icons.delete_outline),
-                        label: Text(
-                          order.deleting ? 'Retry deletion' : 'Delete order',
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  _Section(
-                    title: 'Pickup and payment',
-                    icon: Icons.storefront_outlined,
-                    children: [
-                      _Detail(
-                        label: 'Customer',
-                        value: order.draft.customerName,
-                      ),
-                      _Detail(
-                        label: 'Contact number',
-                        value: order.draft.phone,
-                      ),
-                      _Detail(
-                        label: 'Preferred pickup',
-                        value: _dateTime(context, order.draft.preferredPickup),
-                      ),
-                      if (order.confirmedPickup case final confirmed?)
-                        _Detail(
-                          label: 'Confirmed pickup',
-                          value: _dateTime(context, confirmed),
-                        ),
-                      _Detail(
-                        label: 'Payment',
-                        value: order.paid ? 'Paid at pickup' : 'Pay at pickup',
+          final document = _DocumentCard(
+            order: order,
+            isStaff: widget.isStaff && !order.deleting,
+            open: _busy ? null : () => _openPdf(order),
+            save: _busy ? null : () => _savePdf(order),
+          );
+          return SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                  children: [
+                    _OrderHeader(order: order),
+                    if (_busy) ...[
+                      const SizedBox(height: 12),
+                      const LinearProgressIndicator(
+                        semanticsLabel: 'Updating order',
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 16),
-                  _DocumentCard(
-                    order: order,
-                    isStaff: widget.isStaff && !order.deleting,
-                    open: _busy ? null : () => _openPdf(order),
-                    save: _busy ? null : () => _savePdf(order),
-                  ),
-                  const SizedBox(height: 16),
-                  _PriceCard(order: order),
-                  if (widget.isStaff &&
-                      order.status != OrderStatus.rejected) ...[
-                    const SizedBox(height: 16),
-                    _ProgressCard(order: order),
+                    if (order.revisedTotal != null &&
+                        order.status != OrderStatus.rejected) ...[
+                      const SizedBox(height: 16),
+                      _RevisionCard(
+                        order: order,
+                        approve:
+                            widget.isStaff || order.revisionApproved || _busy
+                            ? null
+                            : () => _run(
+                                () => widget.store.approveRevision(
+                                  order.id,
+                                  order.revisedTotal!,
+                                ),
+                              ),
+                      ),
+                    ],
+                    if (widget.isStaff &&
+                        !order.deleting &&
+                        order.status != OrderStatus.completed &&
+                        order.status != OrderStatus.rejected) ...[
+                      const SizedBox(height: 16),
+                      _staffActions(order),
+                    ],
+                    if (!widget.isStaff &&
+                        order.status != OrderStatus.rejected) ...[
+                      const SizedBox(height: 16),
+                      _ProgressCard(order: order),
+                    ],
+                    if (widget.isStaff) ...[
+                      const SizedBox(height: 24),
+                      document,
+                    ],
+                    const SizedBox(height: 24),
+                    _Section(
+                      title: 'Pickup and payment',
+                      children: [
+                        _Detail(
+                          label: 'Customer',
+                          value: order.draft.customerName,
+                        ),
+                        _Detail(label: 'Phone', value: order.draft.phone),
+                        _Detail(
+                          label: 'Preferred pickup',
+                          value: _dateTime(
+                            context,
+                            order.draft.preferredPickup,
+                          ),
+                        ),
+                        if (order.confirmedPickup case final confirmed?)
+                          _Detail(
+                            label: 'Confirmed pickup',
+                            value: _dateTime(context, confirmed),
+                          ),
+                        _Detail(
+                          label: 'Payment',
+                          value: order.paid
+                              ? 'Paid at pickup'
+                              : 'Pay at pickup',
+                        ),
+                      ],
+                    ),
+                    if (!widget.isStaff) ...[
+                      const SizedBox(height: 24),
+                      document,
+                    ],
+                    const SizedBox(height: 24),
+                    _PriceCard(order: order),
+                    if (widget.isStaff &&
+                        order.status != OrderStatus.rejected) ...[
+                      const SizedBox(height: 16),
+                      _ProgressCard(order: order),
+                    ],
+                    if (widget.isStaff &&
+                        (order.status == OrderStatus.completed ||
+                            order.status == OrderStatus.rejected)) ...[
+                      const SizedBox(height: 16),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          onPressed: _busy ? null : () => _delete(order),
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            foregroundColor: Theme.of(
+                              context,
+                            ).colorScheme.error,
+                          ),
+                          icon: const Icon(Icons.delete_outline),
+                          label: Text(
+                            order.deleting ? 'Retry deletion' : 'Delete order',
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           );
@@ -278,75 +317,84 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final canRevise =
         order.status == OrderStatus.pending ||
         order.status == OrderStatus.accepted;
-    final children = <Widget>[
-      switch (order.status) {
-        OrderStatus.pending => FilledButton.icon(
-          onPressed: _busy ? null : () => _confirmPickup(order),
-          icon: const Icon(Icons.event_available_outlined),
-          label: const Text('Confirm pickup and accept'),
-        ),
-        OrderStatus.accepted => FilledButton.icon(
-          onPressed: _busy || awaitingApproval
-              ? null
-              : () => _run(
-                  () => widget.store.advance(
-                    order.id,
-                    expectedStatus: OrderStatus.accepted,
-                  ),
+    final primaryAction = switch (order.status) {
+      OrderStatus.pending => FilledButton.icon(
+        onPressed: _busy ? null : () => _confirmPickup(order),
+        icon: const Icon(Icons.event_available_outlined),
+        label: const Text('Confirm pickup and accept'),
+      ),
+      OrderStatus.accepted => FilledButton.icon(
+        onPressed: _busy || awaitingApproval
+            ? null
+            : () => _run(
+                () => widget.store.advance(
+                  order.id,
+                  expectedStatus: OrderStatus.accepted,
                 ),
-          icon: const Icon(Icons.print_outlined),
-          label: const Text('Start printing'),
-        ),
-        OrderStatus.printing => FilledButton.icon(
-          onPressed: _busy
-              ? null
-              : () => _run(
-                  () => widget.store.advance(
-                    order.id,
-                    expectedStatus: OrderStatus.printing,
-                  ),
+              ),
+        icon: const Icon(Icons.print_outlined),
+        label: const Text('Start printing'),
+      ),
+      OrderStatus.printing => FilledButton.icon(
+        onPressed: _busy
+            ? null
+            : () => _run(
+                () => widget.store.advance(
+                  order.id,
+                  expectedStatus: OrderStatus.printing,
                 ),
-          icon: const Icon(Icons.inventory_2_outlined),
-          label: const Text('Mark ready for pickup'),
-        ),
-        OrderStatus.readyForPickup => FilledButton.icon(
-          onPressed: _busy
-              ? null
-              : () => _run(() => widget.store.complete(order.id)),
-          icon: const Icon(Icons.payments_outlined),
-          label: Text('Record ${_pesos(order.total)} payment and complete'),
-        ),
-        OrderStatus.completed => const Text(
-          'Payment received. This order is complete.',
-        ),
-        OrderStatus.rejected => const Text('This order has been rejected.'),
-      },
-      if (canRevise)
-        OutlinedButton.icon(
-          onPressed: _busy ? null : () => _revise(order),
-          icon: const Icon(Icons.edit_outlined),
-          label: Text(
-            awaitingApproval ? 'Update revised total' : 'Propose revised total',
-          ),
-        ),
-      if (order.status == OrderStatus.pending)
-        TextButton(
-          onPressed: _busy ? null : () => _reject(order),
-          style: TextButton.styleFrom(
-            foregroundColor: Theme.of(context).colorScheme.error,
-          ),
-          child: const Text('Reject order'),
-        ),
-    ];
-    return _Section(
-      title: 'Shop actions',
-      icon: Icons.assignment_outlined,
+              ),
+        icon: const Icon(Icons.inventory_2_outlined),
+        label: const Text('Mark ready for pickup'),
+      ),
+      OrderStatus.readyForPickup => FilledButton.icon(
+        onPressed: _busy
+            ? null
+            : () => _run(() => widget.store.complete(order.id)),
+        icon: const Icon(Icons.payments_outlined),
+        label: const Text('Record payment and complete'),
+      ),
+      OrderStatus.completed || OrderStatus.rejected => null,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (awaitingApproval)
-          const Text(
-            'The customer must approve the revised total before you can print.',
+        if (order.status == OrderStatus.readyForPickup)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _Detail(
+              label: 'Payment to collect',
+              value: _pesos(order.total),
+              emphasized: true,
+            ),
           ),
-        Wrap(spacing: 8, runSpacing: 8, children: children),
+        ?primaryAction,
+        if (canRevise) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _revise(order),
+                icon: const Icon(Icons.edit_outlined),
+                label: Text(
+                  awaitingApproval ? 'Edit proposed price' : 'Revise price',
+                ),
+              ),
+              if (order.status == OrderStatus.pending)
+                TextButton(
+                  onPressed: _busy ? null : () => _reject(order),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  child: const Text('Reject order'),
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -404,67 +452,116 @@ class _RatesScreenState extends State<RatesScreen> {
   Widget build(BuildContext context) {
     final rates = widget.store.rates;
     return Scaffold(
-      appBar: AppBar(title: const Text('Shop rates')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: Form(
-            key: _formKey,
-            autovalidateMode: AutovalidateMode.onUserInteraction,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Set the rate per printed side. New orders use these rates.',
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                  const SizedBox(height: 16),
-                  for (final paper in PaperSize.values) ...[
-                    _Section(
-                      title: paper.label,
-                      icon: Icons.description_outlined,
-                      children: [
-                        TextFormField(
-                          enabled: !_busy,
-                          initialValue: rates[paper].blackAndWhite.toString(),
-                          decoration: const InputDecoration(
-                            labelText: 'Black-and-white per side',
-                            prefixText: '₱ ',
-                          ),
-                          keyboardType: TextInputType.number,
-                          validator: _validateAmount,
-                          onSaved: (value) =>
-                              _blackAndWhite[paper] = int.parse(value!.trim()),
-                        ),
-                        TextFormField(
-                          enabled: !_busy,
-                          initialValue: rates[paper].color.toString(),
-                          decoration: const InputDecoration(
-                            labelText: 'Color per side',
-                            prefixText: '₱ ',
-                          ),
-                          keyboardType: TextInputType.number,
-                          validator: _validateAmount,
-                          onSaved: (value) =>
-                              _color[paper] = int.parse(value!.trim()),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _saveRates,
-                    icon: const Icon(Icons.save_outlined),
-                    label: Text(_busy ? 'Saving rates…' : 'Save rates'),
-                  ),
-                ],
+      appBar: AppBar(title: const Text('Print rates')),
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          border: Border(
+            top: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : _saveRates,
+                  icon: const Icon(Icons.check),
+                  label: Text(_busy ? 'Saving rates…' : 'Save rates'),
+                ),
               ),
             ),
           ),
         ),
       ),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Form(
+              key: _formKey,
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Price per printed side',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 16),
+                    for (final paper in PaperSize.values) ...[
+                      _Section(
+                        title: paper.label,
+                        children: [
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final horizontal =
+                                  constraints.maxWidth >= 280 &&
+                                  MediaQuery.textScalerOf(context).scale(16) <=
+                                      17;
+                              final width = horizontal
+                                  ? (constraints.maxWidth - 12) / 2
+                                  : constraints.maxWidth;
+                              return Wrap(
+                                spacing: 12,
+                                runSpacing: 12,
+                                children: [
+                                  SizedBox(
+                                    width: width,
+                                    child: _rateField(
+                                      'Black & white',
+                                      rates[paper].blackAndWhite,
+                                      (amount) =>
+                                          _blackAndWhite[paper] = amount,
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: width,
+                                    child: _rateField(
+                                      'Color',
+                                      rates[paper].color,
+                                      (amount) => _color[paper] = amount,
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                      if (paper != PaperSize.values.last)
+                        const SizedBox(height: 16),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _rateField(String label, int amount, ValueChanged<int> save) {
+    return TextFormField(
+      enabled: !_busy,
+      initialValue: amount.toString(),
+      decoration: InputDecoration(labelText: label, prefixText: '₱ '),
+      keyboardType: TextInputType.number,
+      textInputAction: TextInputAction.next,
+      validator: _validateAmount,
+      onSaved: (value) => save(int.parse(value!.trim())),
     );
   }
 }
@@ -478,38 +575,145 @@ class _OrderHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final (
+      statusIcon,
+      statusBackground,
+      statusForeground,
+    ) = switch (order.status) {
+      OrderStatus.pending => (
+        Icons.schedule,
+        colors.tertiaryContainer,
+        colors.onTertiaryContainer,
+      ),
+      OrderStatus.accepted => (
+        Icons.event_available_outlined,
+        colors.primaryContainer,
+        colors.onPrimaryContainer,
+      ),
+      OrderStatus.printing => (
+        Icons.print_outlined,
+        colors.primaryContainer,
+        colors.onPrimaryContainer,
+      ),
+      OrderStatus.readyForPickup => (
+        Icons.inventory_2_outlined,
+        colors.primaryContainer,
+        colors.onPrimaryContainer,
+      ),
+      OrderStatus.completed => (
+        Icons.check_circle_outline,
+        colors.secondaryContainer,
+        colors.onSecondaryContainer,
+      ),
+      OrderStatus.rejected => (
+        Icons.cancel_outlined,
+        colors.errorContainer,
+        colors.onErrorContainer,
+      ),
+    };
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.primaryContainer,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              order.id,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                color: colors.onPrimaryContainer,
-                fontWeight: FontWeight.w700,
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: statusBackground,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(statusIcon, size: 16, color: statusForeground),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          order.status.label,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: statusForeground,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              'Placed ${_dateTime(context, order.createdAt)}',
-              style: TextStyle(color: colors.onPrimaryContainer),
-            ),
-            const SizedBox(height: 12),
-            Chip(
-              label: Text(order.status.label),
-              avatar: const Icon(Icons.circle, size: 10),
-              backgroundColor: colors.surface,
-              side: BorderSide.none,
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 24,
+                runSpacing: 16,
+                children: [
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          order.id,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Placed ${_dateTime(context, order.createdAt)}',
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ],
+                  ),
+                  if (order.status != OrderStatus.rejected)
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          order.paid
+                              ? 'Paid'
+                              : order.status == OrderStatus.pending ||
+                                    order.awaitsApproval
+                              ? 'Estimate'
+                              : 'Total',
+                          style: theme.textTheme.labelLarge,
+                        ),
+                        Text(
+                          _pesos(
+                            order.awaitsApproval
+                                ? order.quote.total
+                                : order.total,
+                          ),
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
             ),
             if (order.rejectionReason case final reason?) ...[
-              const SizedBox(height: 8),
-              Text(reason, style: TextStyle(color: colors.onPrimaryContainer)),
+              const SizedBox(height: 16),
+              _Detail(label: 'Reason for rejection', value: reason),
             ],
           ],
         ),
@@ -528,20 +732,22 @@ class _RevisionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return _Section(
       title: order.revisionApproved
-          ? 'Revised total approved'
-          : 'Revised total awaiting approval',
-      icon: order.revisionApproved
-          ? Icons.verified_outlined
-          : Icons.receipt_long_outlined,
+          ? 'Price approved'
+          : 'Price approval pending',
       children: [
         _Detail(label: 'Original estimate', value: _pesos(order.quote.total)),
-        _Detail(label: 'Revised total', value: _pesos(order.total)),
-        if (order.revisionReason case final reason?) Text(reason),
+        _Detail(
+          label: 'Revised total',
+          value: _pesos(order.total),
+          emphasized: true,
+        ),
+        if (order.revisionReason case final reason?)
+          _Detail(label: 'Reason', value: reason),
         if (approve != null)
           FilledButton.icon(
             onPressed: approve,
             icon: const Icon(Icons.check),
-            label: Text('Approve ${_pesos(order.total)} total'),
+            label: Text('Approve ${_pesos(order.total)}'),
           ),
       ],
     );
@@ -563,12 +769,60 @@ class _DocumentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final draft = order.draft;
     return _Section(
-      title: 'Print settings',
-      icon: Icons.print_outlined,
+      title: 'Document and print settings',
       children: [
-        _Detail(label: 'PDF', value: draft.fileName),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.picture_as_pdf_outlined,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(draft.fileName, style: theme.textTheme.titleSmall),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${draft.pageCount} ${draft.pageCount == 1 ? 'page' : 'pages'}',
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (isStaff)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: open,
+                icon: const Icon(Icons.visibility_outlined),
+                label: const Text('View PDF'),
+              ),
+              TextButton.icon(
+                onPressed: save,
+                icon: const Icon(Icons.download_outlined),
+                label: const Text('Save PDF'),
+              ),
+            ],
+          ),
+        const Divider(height: 1),
         _Detail(label: 'Paper size', value: draft.paperSize.label),
         _Detail(label: 'Print mode', value: draft.mode.label),
         _Detail(
@@ -586,23 +840,6 @@ class _DocumentCard extends StatelessWidget {
         ),
         if (draft.instructions.isNotEmpty)
           _Detail(label: 'Instructions', value: draft.instructions),
-        if (isStaff)
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: open,
-                icon: const Icon(Icons.picture_as_pdf_outlined),
-                label: const Text('View PDF'),
-              ),
-              TextButton.icon(
-                onPressed: save,
-                icon: const Icon(Icons.download_outlined),
-                label: const Text('Save PDF'),
-              ),
-            ],
-          ),
       ],
     );
   }
@@ -618,7 +855,6 @@ class _PriceCard extends StatelessWidget {
     final quote = order.quote;
     return _Section(
       title: 'Price breakdown',
-      icon: Icons.receipt_long_outlined,
       children: [
         if (quote.blackAndWhitePages > 0)
           _Detail(
@@ -634,10 +870,18 @@ class _PriceCard extends StatelessWidget {
                 '${quote.colorPages} × ${quote.copies} × '
                 '${_pesos(quote.rate.color)} = ${_pesos(quote.colorSubtotal)}',
           ),
-        const Divider(height: 8),
-        _Detail(label: 'Original estimate', value: _pesos(quote.total)),
+        const Divider(height: 1),
+        _Detail(
+          label: 'Original estimate',
+          value: _pesos(quote.total),
+          emphasized: !order.revisionApproved,
+        ),
         if (order.status != OrderStatus.rejected && order.revisionApproved)
-          _Detail(label: 'Approved total', value: _pesos(order.total)),
+          _Detail(
+            label: 'Approved total',
+            value: _pesos(order.total),
+            emphasized: true,
+          ),
       ],
     );
   }
@@ -648,123 +892,195 @@ class _ProgressCard extends StatelessWidget {
 
   final PrintOrder order;
 
-  static const steps = [
-    OrderStatus.pending,
-    OrderStatus.accepted,
-    OrderStatus.printing,
-    OrderStatus.readyForPickup,
-    OrderStatus.completed,
+  static const _milestones = [
+    (OrderStatus.pending, 'Order placed'),
+    (OrderStatus.accepted, 'Pickup confirmed'),
+    (OrderStatus.printing, 'Printing'),
+    (OrderStatus.readyForPickup, 'Ready for pickup'),
+    (OrderStatus.completed, 'Picked up'),
   ];
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final current = steps.indexOf(order.status);
-    return _Section(
-      title: 'Order progress',
-      icon: Icons.route_outlined,
-      children: [
-        for (final step in steps.indexed)
-          Row(
-            children: [
-              Icon(
-                switch (step.$1.compareTo(current)) {
-                  -1 => Icons.check_circle_outline,
-                  0 => Icons.radio_button_checked,
-                  _ => Icons.radio_button_unchecked,
-                },
-                color: step.$1 <= current
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  step.$2.label,
-                  style: step.$1 == current
-                      ? const TextStyle(fontWeight: FontWeight.bold)
-                      : null,
-                ),
-              ),
-            ],
-          ),
-      ],
+    final colors = theme.colorScheme;
+    final current = _milestones.indexWhere((step) => step.$1 == order.status);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
     );
-  }
-}
-
-class _Section extends StatelessWidget {
-  const _Section({
-    required this.title,
-    required this.icon,
-    required this.children,
-  });
-
-  final String title;
-  final IconData icon;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card.outlined(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 20, color: theme.colorScheme.primary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        key: PageStorageKey('order-progress-${order.id}'),
+        leading: const Icon(Icons.route_outlined),
+        title: Text('Order progress', style: theme.textTheme.titleMedium),
+        shape: shape,
+        collapsedShape: shape,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
+        children: [
+          for (final (index, (_, label)) in _milestones.indexed)
+            Semantics(
+              label: switch (index.compareTo(current)) {
+                -1 => 'Completed',
+                0 => 'Current step',
+                _ => 'Upcoming',
+              },
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: Column(
+                        children: [
+                          Icon(
+                            switch (index.compareTo(current)) {
+                              -1 => Icons.check_circle,
+                              0 => Icons.radio_button_checked,
+                              _ => Icons.radio_button_unchecked,
+                            },
+                            color: index <= current
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
+                            size: 20,
+                          ),
+                          if (index < _milestones.length - 1)
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 2,
+                                ),
+                                child: VerticalDivider(
+                                  width: 1,
+                                  thickness: 1,
+                                  color: index < current
+                                      ? colors.primary
+                                      : colors.outlineVariant,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          bottom: index < _milestones.length - 1 ? 16 : 0,
+                        ),
+                        child: Text(
+                          label,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: index > current
+                                ? colors.onSurfaceVariant
+                                : colors.onSurface,
+                            fontWeight: index == current
+                                ? FontWeight.w700
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-            for (final child in children)
-              Padding(padding: const EdgeInsets.only(top: 12), child: child),
-          ],
-        ),
+        ],
       ),
     );
   }
 }
 
-class _Detail extends StatelessWidget {
-  const _Detail({required this.label, required this.value});
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.children});
 
-  final String label;
-  final String value;
+  final String title;
+  final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          flex: 2,
-          child: Text(
-            label,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+        Semantics(
+          header: true,
+          child: Text(title, style: theme.textTheme.titleLarge),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 12),
+                  children[i],
+                ],
+              ],
             ),
           ),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          flex: 3,
-          child: Text(value, style: theme.textTheme.bodyMedium),
-        ),
       ],
+    );
+  }
+}
+
+class _Detail extends StatelessWidget {
+  const _Detail({
+    required this.label,
+    required this.value,
+    this.emphasized = false,
+  });
+
+  final String label;
+  final String value;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final fieldLabel = Text(
+      label,
+      style: theme.textTheme.bodyMedium?.copyWith(
+        color: emphasized
+            ? theme.colorScheme.onSurface
+            : theme.colorScheme.onSurfaceVariant,
+        fontWeight: emphasized ? FontWeight.w600 : null,
+      ),
+    );
+    final fieldValue = Text(
+      value,
+      style: emphasized
+          ? theme.textTheme.titleMedium?.copyWith(
+              color: theme.colorScheme.primary,
+              fontWeight: FontWeight.w800,
+            )
+          : theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 250 ||
+            MediaQuery.textScalerOf(context).scale(14) > 18) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [fieldLabel, const SizedBox(height: 4), fieldValue],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(flex: 2, child: fieldLabel),
+            const SizedBox(width: 12),
+            Expanded(flex: 3, child: fieldValue),
+          ],
+        );
+      },
     );
   }
 }
@@ -812,14 +1128,24 @@ class _PickupDialogState extends State<_PickupDialog> {
   Widget build(BuildContext context) {
     final canAccept = _pickup.isAfter(DateTime.now());
     return AlertDialog(
+      scrollable: true,
       title: const Text('Confirm pickup'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(_dateTime(context, _pickup)),
-          if (!canAccept) const Text('Choose a pickup time in the future.'),
-          const SizedBox(height: 12),
+          Text(
+            _dateTime(context, _pickup),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          if (!canAccept) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Choose a pickup time in the future.',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: 16),
           OutlinedButton.icon(
             onPressed: _selectPickup,
             icon: const Icon(Icons.calendar_month_outlined),
@@ -874,13 +1200,14 @@ class _RevisionDialogState extends State<_RevisionDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Current total: ${_pesos(widget.currentTotal)}'),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             TextFormField(
               decoration: const InputDecoration(
                 labelText: 'Revised total',
                 prefixText: '₱ ',
               ),
               keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.next,
               validator: (value) {
                 final error = _validateAmount(value);
                 if (error != null) return error;
@@ -891,7 +1218,7 @@ class _RevisionDialogState extends State<_RevisionDialog> {
               },
               onSaved: (value) => _total = int.parse(value!.trim()),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             TextFormField(
               decoration: const InputDecoration(
                 labelText: 'Reason for the change',
@@ -997,6 +1324,7 @@ class _PdfPreviewState extends State<_PdfPreview> {
   @override
   Widget build(BuildContext context) {
     final count = widget.document.pagesCount;
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -1005,58 +1333,87 @@ class _PdfPreviewState extends State<_PdfPreview> {
           overflow: TextOverflow.ellipsis,
         ),
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: PdfView(
-              controller: _controller,
-              renderer: _renderPage,
-              onPageChanged: (page) {
-                if (mounted) setState(() => _page = page);
-              },
-              builders: PdfViewBuilders<DefaultBuilderOptions>(
-                options: const DefaultBuilderOptions(),
-                documentLoaderBuilder: (_) =>
-                    const Center(child: CircularProgressIndicator()),
-                pageLoaderBuilder: (_) =>
-                    const Center(child: CircularProgressIndicator()),
-                errorBuilder: (_, _) => const Center(
-                  child: Text('This PDF could not be displayed.'),
+      body: ColoredBox(
+        color: colors.surfaceContainerLow,
+        child: PdfView(
+          controller: _controller,
+          renderer: _renderPage,
+          onPageChanged: (page) {
+            if (mounted) setState(() => _page = page);
+          },
+          builders: PdfViewBuilders<DefaultBuilderOptions>(
+            options: const DefaultBuilderOptions(),
+            documentLoaderBuilder: (_) => const Center(
+              child: CircularProgressIndicator(semanticsLabel: 'Loading PDF'),
+            ),
+            pageLoaderBuilder: (_) => const Center(
+              child: CircularProgressIndicator(semanticsLabel: 'Loading page'),
+            ),
+            errorBuilder: (_, _) => const Center(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text(
+                  'This PDF could not be displayed.',
+                  textAlign: TextAlign.center,
                 ),
               ),
             ),
           ),
-          if (count > 1)
-            SafeArea(
-              top: false,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  IconButton(
-                    tooltip: 'Previous page',
-                    onPressed: _page <= 1
-                        ? null
-                        : () => _controller.previousPage(
-                            duration: const Duration(milliseconds: 200),
-                            curve: Curves.easeOut,
-                          ),
-                    icon: const Icon(Icons.chevron_left),
-                  ),
-                  Text('Page $_page of $count'),
-                  IconButton(
-                    tooltip: 'Next page',
-                    onPressed: _page >= count
-                        ? null
-                        : () => _controller.nextPage(
-                            duration: const Duration(milliseconds: 200),
-                            curve: Curves.easeOut,
-                          ),
-                    icon: const Icon(Icons.chevron_right),
-                  ),
-                ],
-              ),
-            ),
-        ],
+        ),
+      ),
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          border: Border(top: BorderSide(color: colors.outlineVariant)),
+        ),
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: count == 1
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: Text('1 page', textAlign: TextAlign.center),
+                )
+              : Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      tooltip: 'Previous page',
+                      onPressed: _page <= 1
+                          ? null
+                          : () => _controller.previousPage(
+                              duration: const Duration(milliseconds: 200),
+                              curve: Curves.easeOut,
+                            ),
+                      icon: const Icon(Icons.chevron_left),
+                    ),
+                    Flexible(
+                      child: Text(
+                        'Page $_page of $count',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    IconButton(
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      tooltip: 'Next page',
+                      onPressed: _page >= count
+                          ? null
+                          : () => _controller.nextPage(
+                              duration: const Duration(milliseconds: 200),
+                              curve: Curves.easeOut,
+                            ),
+                      icon: const Icon(Icons.chevron_right),
+                    ),
+                  ],
+                ),
+        ),
       ),
     );
   }

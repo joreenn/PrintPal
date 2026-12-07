@@ -14,6 +14,7 @@ dependencies:
   firebase_auth: ^7.0.1
   firebase_core: ^5.1.0
   firebase_storage: ^14.0.1
+  google_sign_in: ^7.2.0
   path_provider: ^2.1.6
   pdfx: ^2.11.0
 
@@ -24,3 +25,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/google-g.png
+    - assets/printpal-wordmark.png

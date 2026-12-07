@@ -6,8 +6,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function guest() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
     function staff() {
-      return signedIn() &&
+      return signedIn() && !guest() &&
         exists(/databases/$(database)/documents/staff/$(request.auth.uid));
     }
 
@@ -17,6 +21,38 @@ service cloud.firestore {
 
     function terminal(order) {
       return order.status in ['completed', 'rejected'];
+    }
+
+    function guestOrderPath(uid) {
+      return /databases/$(database)/documents/guestOrders/$(uid);
+    }
+
+    function orderPath(id) {
+      return /databases/$(database)/documents/orders/$(id);
+    }
+
+    function guestTracks(id) {
+      let path = guestOrderPath(request.auth.uid);
+      return exists(path) && get(path).data.orderId == id;
+    }
+
+    function guestPlaces(id) {
+      let path = guestOrderPath(request.auth.uid);
+      return getAfter(path).data.orderId == id &&
+        (!exists(path) || get(path).data.orderId != id);
+    }
+
+    function previousGuestOrderFinished(id) {
+      let path = orderPath(id);
+      return !exists(path) || terminal(get(path).data);
+    }
+
+    function validGuestOrderPointer(uid, pointer) {
+      let path = orderPath(pointer.orderId);
+      return pointer.keys().hasOnly(['orderId']) &&
+        validOrderId(pointer.orderId) && !exists(path) &&
+        getAfter(path).data.ownerId == uid &&
+        getAfter(path).data.status == 'pending';
     }
 
     function canRevise(order) {
@@ -89,19 +125,40 @@ service cloud.firestore {
         quote.blackAndWhitePages == draft.pages.size() - draft.colorPages.size();
     }
 
+    function pdfUploadPath(id) {
+      return /databases/$(database)/documents/pdfUploads/$(id);
+    }
+
+    function validPdfBackend(id, order) {
+      let settingsPath = /databases/$(database)/documents/settings/pdfStorage;
+      let configured = exists(settingsPath) ? get(settingsPath).data.backend : 'firebase';
+      let backend = order.get('pdfBackend', 'firebase');
+      return backend == configured && (backend == 'firebase' || (
+        backend == 'cloudinary' &&
+        exists(pdfUploadPath(id)) &&
+        get(pdfUploadPath(id)).data.ownerId == order.ownerId &&
+        get(pdfUploadPath(id)).data.state == 'ready'
+      ));
+    }
+
+    function validOrderId(id) {
+      return id is string && id.matches('PP-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}');
+    }
+
     function validNewOrder(id, order) {
       return order.keys().hasOnly([
           'id', 'ownerId', 'draft', 'quote', 'createdAt', 'status',
           'confirmedPickup', 'revisedTotal', 'revisionReason',
-          'revisionApproved', 'rejectionReason', 'paid', 'deleting'
+          'revisionApproved', 'rejectionReason', 'paid', 'deleting', 'pdfBackend'
         ]) &&
-        order.id == id && id.matches('PP-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}') &&
+        order.id == id && validOrderId(id) &&
         order.status == 'pending' && instant(order.createdAt) &&
         order.confirmedPickup == null && order.revisedTotal == null &&
         order.revisionReason == null && order.revisionApproved == false &&
         order.rejectionReason == null && order.paid == false &&
         order.deleting == false &&
-        validDraft(order.draft) && validQuote(order.quote, order.draft);
+        validDraft(order.draft) && validQuote(order.quote, order.draft) &&
+        validPdfBackend(id, order);
     }
 
     function customerApproval(before, after, changed) {
@@ -133,12 +190,26 @@ service cloud.firestore {
     }
 
     match /orders/{id} {
-      allow read: if staff() || owns(resource.data);
+      allow get: if staff() || (!guest() && owns(resource.data)) ||
+        (guest() && guestTracks(id) && (resource == null || owns(resource.data)));
+      allow list: if staff() || (!guest() && owns(resource.data));
       allow create: if owns(request.resource.data) && !staff() &&
-        validNewOrder(id, request.resource.data);
-      allow update: if canUpdateOrder(resource.data, request.resource.data);
+        (!guest() || guestPlaces(id)) && validNewOrder(id, request.resource.data);
+      allow update: if (!guest() || guestTracks(id)) &&
+        canUpdateOrder(resource.data, request.resource.data);
       allow delete: if staff() && terminal(resource.data) &&
-        resource.data.deleting == true;
+        resource.data.deleting == true &&
+        (resource.data.get('pdfBackend', 'firebase') != 'cloudinary' ||
+          !exists(pdfUploadPath(id)));
+    }
+
+    match /guestOrders/{uid} {
+      allow get: if guest() && request.auth.uid == uid;
+      allow create: if guest() && request.auth.uid == uid &&
+        validGuestOrderPointer(uid, request.resource.data);
+      allow update: if guest() && request.auth.uid == uid &&
+        previousGuestOrderFinished(resource.data.orderId) &&
+        validGuestOrderPointer(uid, request.resource.data);
     }
 
     function canUpdateOrder(before, after) {
@@ -159,7 +230,7 @@ service cloud.firestore {
 
     match /staff/{uid} {
       // Firebase project admins provision staff documents through the console.
-      allow get: if signedIn() && request.auth.uid == uid;
+      allow get: if signedIn() && !guest() && request.auth.uid == uid;
     }
   }
 }

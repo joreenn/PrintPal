@@ -6,8 +6,13 @@ service firebase.storage {
       return request.auth != null && request.auth.uid == uid;
     }
 
-    function staff() {
+    function guest() {
       return request.auth != null &&
+        request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    function staff() {
+      return request.auth != null && !guest() &&
         firestore.exists(/databases/(default)/documents/staff/$(request.auth.uid));
     }
 
@@ -32,7 +37,7 @@ service firebase.storage {
     }
 
     match /order-pdfs/{uid}/{id}/document.pdf {
-      allow get: if owns(uid) || (staff() && mayReadStaffPdf(uid, id));
+      allow get: if (owns(uid) && !guest()) || (staff() && mayReadStaffPdf(uid, id));
       allow create: if owns(uid) && id.matches('PP-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}') &&
         request.resource.contentType == 'application/pdf' &&
         request.resource.size > 0 && request.resource.size <= 20 * 1024 * 1024 &&

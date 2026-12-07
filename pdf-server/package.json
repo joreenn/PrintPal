@@ -1,0 +1,13 @@
+{
+  "name": "printpal-pdf-server",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node --env-file=.env server.mjs"
+  },
+  "dependencies": {
+    "cloudinary": "2.11.0",
+    "firebase-admin": "14.5.1"
+  }
+}

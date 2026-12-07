@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'cloudinary_pdf_service.dart';
 import 'customer_order.dart';
 import 'firebase_session.dart';
 import 'firebase_setup.dart';
@@ -11,10 +12,14 @@ import 'order_details.dart';
 import 'order_models.dart';
 import 'order_repository.dart';
 import 'order_store.dart';
+import 'print_pal_logo.dart';
+import 'shop_analytics.dart';
 
-const _ink = Color(0xFF132C3C);
-const _teal = Color(0xFF006B61);
-const _canvas = Color(0xFFF3F7F6);
+const _ink = Color(0xFF142923);
+const _teal = Color(0xFF0B5C49);
+const _mint = Color(0xFFE8F3ED);
+const _canvas = Color(0xFFF5F7F4);
+const _line = Color(0xFFD4DFD8);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,27 +34,114 @@ class PrintPalApp extends StatelessWidget {
     final colors = ColorScheme.fromSeed(seedColor: _teal).copyWith(
       primary: _teal,
       onPrimary: Colors.white,
+      primaryContainer: const Color(0xFFD4EEE1),
+      onPrimaryContainer: const Color(0xFF154638),
       surface: Colors.white,
       onSurface: _ink,
+      onSurfaceVariant: const Color(0xFF465A51),
+      surfaceContainerLow: _mint,
+      outline: const Color(0xFF75867D),
+      outlineVariant: _line,
+    );
+    final base = ThemeData(colorScheme: colors);
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+    );
+    final fieldBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: colors.outline),
     );
     return MaterialApp(
       title: 'PrintPal',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: colors,
+      theme: base.copyWith(
         scaffoldBackgroundColor: _canvas,
-        appBarTheme: const AppBarTheme(backgroundColor: _canvas),
+        textTheme: base.textTheme.copyWith(
+          headlineMedium: base.textTheme.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -1.0,
+          ),
+          headlineSmall: base.textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+          ),
+          titleLarge: base.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.25,
+          ),
+          titleMedium: base.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+          bodyMedium: base.textTheme.bodyMedium?.copyWith(height: 1.4),
+        ),
+        appBarTheme: const AppBarThemeData(
+          backgroundColor: _canvas,
+          foregroundColor: _ink,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          toolbarHeight: 64,
+          titleTextStyle: TextStyle(
+            color: _ink,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+          ),
+          centerTitle: false,
+        ),
+        cardTheme: CardThemeData(
+          color: colors.surface,
+          elevation: 0,
+          margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: _line),
+          ),
+        ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          fillColor: colors.surface,
+          border: fieldBorder,
+          enabledBorder: fieldBorder,
+          focusedBorder: fieldBorder.copyWith(
+            borderSide: const BorderSide(color: _teal, width: 2),
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 14,
+          ),
         ),
         filledButtonTheme: FilledButtonThemeData(
           style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 52),
+            shape: buttonShape,
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 48),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
+            shape: buttonShape,
+            side: const BorderSide(color: _line),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            shape: buttonShape,
+          ),
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: colors.surface,
+          indicatorColor: colors.primaryContainer,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          height: 68,
+        ),
+        chipTheme: ChipThemeData(
+          backgroundColor: colors.surface,
+          selectedColor: colors.primaryContainer,
+          side: const BorderSide(color: _line),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
           ),
         ),
       ),
@@ -75,11 +167,13 @@ class _CloudStartState extends State<_CloudStart> {
       if (snapshot.data case final app?) {
         return FirebaseSession(
           app: app,
-          builder: (context, repository, isStaff, signOut) => _StartScreen(
-            backend: repository,
-            staffRole: isStaff,
-            signOut: signOut,
-          ),
+          builder: (context, repository, isStaff, signOut, isGuest) =>
+              _StartScreen(
+                backend: repository,
+                staffRole: isStaff,
+                signOut: signOut,
+                isGuest: isGuest,
+              ),
         );
       }
       return Scaffold(
@@ -100,11 +194,17 @@ class _CloudStartState extends State<_CloudStart> {
 }
 
 class _StartScreen extends StatefulWidget {
-  const _StartScreen({this.backend, this.staffRole, this.signOut});
+  const _StartScreen({
+    this.backend,
+    this.staffRole,
+    this.signOut,
+    this.isGuest = false,
+  });
 
   final OrderBackend? backend;
   final bool? staffRole;
   final Future<void> Function()? signOut;
+  final bool isGuest;
 
   @override
   State<_StartScreen> createState() => _StartScreenState();
@@ -123,7 +223,10 @@ class _StartScreenState extends State<_StartScreen> {
   Future<void> _load() async {
     try {
       final backend = widget.backend ?? await _localBackend();
-      final store = await OrderStore.open(backend);
+      final store = await OrderStore.open(
+        backend,
+        currentOrderOnly: widget.isGuest,
+      );
       if (mounted) {
         setState(() => _store = store);
       } else {
@@ -158,6 +261,7 @@ class _StartScreenState extends State<_StartScreen> {
         store: store,
         staffRole: widget.staffRole,
         signOut: widget.signOut,
+        isGuest: widget.isGuest,
       );
     }
     return Scaffold(
@@ -179,8 +283,12 @@ class _StartScreenState extends State<_StartScreen> {
                     ),
                     if (widget.signOut != null)
                       TextButton(
-                        onPressed: widget.signOut,
-                        child: const Text('Sign out'),
+                        onPressed: widget.isGuest
+                            ? () => _confirmGuestExit(context, widget.signOut!)
+                            : widget.signOut,
+                        child: Text(
+                          widget.isGuest ? 'Exit guest mode' : 'Sign out',
+                        ),
                       ),
                   ],
                 ),
@@ -192,12 +300,13 @@ class _StartScreenState extends State<_StartScreen> {
 }
 
 enum _QueueFilter {
-  active('Active'),
-  ready('Ready for pickup'),
-  history('History');
+  active('Active', Icons.print_outlined),
+  ready('Ready', Icons.inventory_2_outlined),
+  history('History', Icons.history);
 
-  const _QueueFilter(this.label);
+  const _QueueFilter(this.label, this.icon);
   final String label;
+  final IconData icon;
 
   bool includes(PrintOrder item) => switch (this) {
     active =>
@@ -211,19 +320,39 @@ enum _QueueFilter {
   };
 }
 
+enum _HomeTab {
+  customer('My orders', Icons.receipt_long_outlined, Icons.receipt_long),
+  shop('Shop queue', Icons.storefront_outlined, Icons.storefront),
+  analytics('Analytics', Icons.bar_chart_outlined, Icons.bar_chart);
+
+  const _HomeTab(this.label, this.icon, this.selectedIcon);
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+}
+
 class _Home extends StatefulWidget {
-  const _Home({required this.store, this.staffRole, this.signOut});
+  const _Home({
+    required this.store,
+    required this.isGuest,
+    this.staffRole,
+    this.signOut,
+  });
   final OrderStore store;
   final bool? staffRole;
   final Future<void> Function()? signOut;
+  final bool isGuest;
 
   @override
   State<_Home> createState() => _HomeState();
 }
 
 class _HomeState extends State<_Home> {
-  bool _demoStaff = false;
-  bool get _isStaff => widget.staffRole ?? _demoStaff;
+  _HomeTab? _selection;
+  _HomeTab get _tab =>
+      _selection ??
+      (widget.staffRole == true ? _HomeTab.shop : _HomeTab.customer);
+  bool get _isStaff => widget.staffRole ?? _tab != _HomeTab.customer;
   _QueueFilter _filter = _QueueFilter.active;
 
   void _newOrder() {
@@ -233,6 +362,9 @@ class _HomeState extends State<_Home> {
       MaterialPageRoute(
         builder: (_) => NewPrintOrderScreen(
           rates: rates,
+          pdfLimit: cloudinaryServiceUri == null
+              ? maxPdfBytes
+              : cloudinaryPdfLimit,
           onSubmit: (draft, bytes) => widget.store.place(
             draft,
             bytes,
@@ -259,232 +391,351 @@ class _HomeState extends State<_Home> {
     MaterialPageRoute(builder: (_) => RatesScreen(store: widget.store)),
   );
 
+  Future<void> _leaveSession() async {
+    final signOut = widget.signOut;
+    if (signOut == null) return;
+    if (widget.isGuest && widget.store.orders.isNotEmpty) {
+      await _confirmGuestExit(context, signOut);
+      return;
+    }
+    await signOut();
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.store,
     builder: (context, _) {
-      final theme = Theme.of(context);
-      final orders = widget.store.orders;
+      final store = widget.store;
+      final orders = store.orders;
+      final tabs = switch (widget.staffRole) {
+        true => const [_HomeTab.shop, _HomeTab.analytics],
+        false => const <_HomeTab>[],
+        null => _HomeTab.values,
+      };
       final visible = _isStaff
           ? orders.where(_filter.includes).toList()
           : orders.where((item) => !item.deleting).toList();
+      final guestOrder = widget.isGuest ? visible.firstOrNull : null;
+      final syncNotice = store.syncFailed ? _buildSyncNotice() : null;
       return Scaffold(
         appBar: AppBar(
+          titleSpacing: 16,
           actions: [
             if (widget.signOut != null)
               IconButton(
-                onPressed: widget.signOut,
-                tooltip: 'Sign out',
-                icon: const Icon(Icons.logout),
+                onPressed: _leaveSession,
+                tooltip: widget.isGuest ? 'Exit guest mode' : 'Sign out',
+                icon: const Icon(Icons.logout_outlined),
               ),
+            if (widget.signOut != null) const SizedBox(width: 12),
           ],
-          title: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: _teal,
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: const Icon(
-                  Icons.print_outlined,
-                  color: Colors.white,
-                  size: 23,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                'PrintPal',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
+          title: const PrintPalLogo(height: 34),
         ),
-        bottomNavigationBar: widget.staffRole != null
+        bottomNavigationBar: widget.isGuest || tabs.isEmpty
             ? null
             : NavigationBar(
-                selectedIndex: _isStaff ? 1 : 0,
+                selectedIndex: tabs.indexOf(_tab),
                 onDestinationSelected: (index) =>
-                    setState(() => _demoStaff = index == 1),
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.description_outlined),
-                    label: 'My orders',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.storefront_outlined),
-                    label: 'Shop',
-                  ),
+                    setState(() => _selection = tabs[index]),
+                destinations: [
+                  for (final tab in tabs)
+                    NavigationDestination(
+                      icon: Icon(tab.icon),
+                      selectedIcon: Icon(tab.selectedIcon),
+                      label: tab.label,
+                    ),
                 ],
               ),
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 740),
-            child: ListView.builder(
-              key: PageStorageKey(_isStaff ? 'shop' : 'customer'),
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-              itemCount: visible.isEmpty ? 2 : visible.length + 1,
-              itemBuilder: (context, index) {
-                if (index == 0) return _buildIntro(context);
-                if (visible.isEmpty) return _buildEmpty(context);
-                final item = visible[index - 1];
-                return _OrderTile(
-                  order: item,
-                  isStaff: _isStaff,
-                  onTap: () => Navigator.of(
-                    context,
-                  ).push<void>(_detailsRoute(item.id, isStaff: _isStaff)),
-                );
-              },
-            ),
+            child: _isStaff && _tab == _HomeTab.analytics
+                ? ShopAnalytics(orders: orders, syncNotice: syncNotice)
+                : ListView.builder(
+                    key: PageStorageKey(
+                      widget.isGuest
+                          ? 'guest'
+                          : _isStaff
+                          ? 'shop'
+                          : 'customer',
+                    ),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                    itemCount: widget.isGuest
+                        ? (guestOrder == null ? 1 : 2)
+                        : (visible.isEmpty ? 2 : visible.length + 1),
+                    itemBuilder: (context, index) {
+                      if (index == 0) {
+                        return _buildIntro(
+                          context,
+                          orders,
+                          guestOrder,
+                          syncNotice,
+                        );
+                      }
+                      if (visible.isEmpty) return _buildEmpty(context);
+                      final item = visible[index - 1];
+                      return _OrderTile(
+                        order: item,
+                        isStaff: _isStaff,
+                        onTap: () => Navigator.of(
+                          context,
+                        ).push<void>(_detailsRoute(item.id, isStaff: _isStaff)),
+                      );
+                    },
+                  ),
           ),
         ),
       );
     },
   );
 
-  Widget _buildIntro(BuildContext context) {
-    final store = widget.store;
+  Widget _buildIntro(
+    BuildContext context,
+    List<PrintOrder> orders,
+    PrintOrder? guestOrder,
+    Widget? syncNotice,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (store.syncFailed)
-          Card(
-            child: ListTile(
-              title: const Text('Order updates are unavailable.'),
-              trailing: TextButton(
-                onPressed: store.reconnecting ? null : store.reconnect,
-                child: Text(store.reconnecting ? 'Connecting…' : 'Retry'),
-              ),
+        if (syncNotice != null) ...[syncNotice, const SizedBox(height: 16)],
+        if (widget.isGuest)
+          _buildGuestHeader(context, guestOrder)
+        else if (_isStaff)
+          _buildShopHeader(context, orders)
+        else ...[
+          Semantics(
+            header: true,
+            child: Text(
+              'My orders',
+              style: Theme.of(context).textTheme.headlineMedium,
             ),
           ),
-        _buildOrderActions(context),
+          const SizedBox(height: 16),
+          _NewOrderAction(onPressed: _newOrder),
+          const SizedBox(height: 24),
+        ],
       ],
     );
   }
 
-  Widget _buildOrderActions(BuildContext context) {
-    final theme = Theme.of(context);
-    if (_isStaff) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildSyncNotice() {
+    final store = widget.store;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+        child: Row(
           children: [
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 16,
-              runSpacing: 8,
-              children: [
-                Text(
-                  'Shop queue',
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _openRates,
-                  icon: const Icon(Icons.price_change_outlined),
-                  label: const Text('Edit rates'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final filter in _QueueFilter.values)
-                  ChoiceChip(
-                    label: Text(filter.label),
-                    selected: _filter == filter,
-                    onSelected: (_) => setState(() => _filter = filter),
-                  ),
-              ],
+            const Icon(Icons.cloud_off_outlined),
+            const SizedBox(width: 12),
+            const Expanded(child: Text('Order updates are unavailable.')),
+            TextButton(
+              onPressed: store.reconnecting ? null : store.reconnect,
+              child: Text(store.reconnecting ? 'Connecting…' : 'Retry'),
             ),
           ],
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  Widget _buildGuestHeader(BuildContext context, PrintOrder? order) {
+    final theme = Theme.of(context);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: [_ink, Color(0xFF165549)]),
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Send a PDF to print',
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Choose your print settings, then pay when you pick up.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: const Color(0xFFD8ECE7),
-                ),
-              ),
-              const SizedBox(height: 20),
-              FilledButton.icon(
-                onPressed: _newOrder,
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFAEEBDC),
-                  foregroundColor: _ink,
-                ),
-                icon: const Icon(Icons.add),
-                label: const Text('New order'),
-              ),
-            ],
-          ),
+        Semantics(
+          header: true,
+          child: Text('Guest order', style: theme.textTheme.headlineMedium),
         ),
-        const SizedBox(height: 24),
-        Text(
-          'My orders',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 16),
+        if (order == null)
+          _NewOrderAction(onPressed: _newOrder)
+        else if (order.status == OrderStatus.completed ||
+            order.status == OrderStatus.rejected) ...[
+          _NewOrderAction(onPressed: _confirmGuestReplacement),
+          const SizedBox(height: 16),
+        ],
       ],
     );
   }
 
-  Widget _buildEmpty(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
-      child: Column(
-        children: [
-          Icon(
-            _isStaff ? Icons.inbox_outlined : Icons.description_outlined,
-            color: _teal,
-            size: 30,
+  Future<void> _confirmGuestReplacement() async {
+    final replace = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Start a new order?'),
+        content: const Text(
+          'Once you place a new order, it replaces the one you can track here.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
           ),
-          const SizedBox(height: 10),
-          Text(
-            _isStaff
-                ? switch (_filter) {
-                    _QueueFilter.active => 'No active orders',
-                    _QueueFilter.ready => 'No orders ready for pickup',
-                    _QueueFilter.history => 'No completed or rejected orders',
-                  }
-                : 'No orders yet',
-            style: Theme.of(context).textTheme.titleMedium,
-            textAlign: TextAlign.center,
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('New order'),
           ),
         ],
       ),
+    );
+    if (mounted && replace == true) _newOrder();
+  }
+
+  Widget _buildShopHeader(BuildContext context, List<PrintOrder> orders) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16,
+            runSpacing: 8,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  'Shop queue',
+                  style: theme.textTheme.headlineMedium,
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _openRates,
+                icon: const Icon(Icons.price_change_outlined, size: 19),
+                label: const Text('Edit rates'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final filter in _QueueFilter.values)
+                ChoiceChip(
+                  avatar: Icon(filter.icon, size: 16),
+                  showCheckmark: false,
+                  side: BorderSide(color: _filter == filter ? _teal : _line),
+                  label: Text(
+                    '${filter.label} (${orders.where(filter.includes).length})',
+                  ),
+                  selected: _filter == filter,
+                  onSelected: (_) => setState(() => _filter = filter),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmpty(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = !_isStaff
+        ? 'No orders yet'
+        : switch (_filter) {
+            _QueueFilter.active => 'No active orders',
+            _QueueFilter.ready => 'Nothing ready for pickup',
+            _QueueFilter.history => 'No order history',
+          };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+        child: Column(
+          children: [
+            _IconTile(
+              icon: _isStaff
+                  ? Icons.inbox_outlined
+                  : Icons.receipt_long_outlined,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              style: theme.textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _confirmGuestExit(
+  BuildContext context,
+  Future<void> Function() signOut,
+) async {
+  final leave = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Leave guest mode?'),
+      content: const Text(
+        'The shop will keep your order. Leaving guest mode ends your access to it on this device.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Stay in guest mode'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Leave'),
+        ),
+      ],
     ),
+  );
+  if (leave == true && context.mounted) await signOut();
+}
+
+class _NewOrderAction extends StatelessWidget {
+  const _NewOrderAction({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        minimumSize: const Size(0, 64),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.add_rounded),
+          SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'New print order',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+          ),
+          SizedBox(width: 8),
+          Icon(Icons.arrow_forward_rounded, size: 20),
+        ],
+      ),
+    );
+  }
+}
+
+class _IconTile extends StatelessWidget {
+  const _IconTile({required this.icon});
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 44,
+    height: 44,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: _mint,
+      borderRadius: BorderRadius.circular(11),
+    ),
+    child: Icon(icon, color: _teal, size: 22),
   );
 }
 
@@ -502,55 +753,70 @@ class _OrderTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final needsApproval =
         order.awaitsApproval && order.status != OrderStatus.rejected;
+    final displayedTotal = needsApproval ? order.quote.total : order.total;
     final (background, foreground) = switch (order.status) {
-      OrderStatus.pending => (const Color(0xFFFFE9BD), const Color(0xFF684609)),
-      OrderStatus.readyForPickup || OrderStatus.completed => (
-        const Color(0xFFD6F0E9),
-        const Color(0xFF005248),
+      _ when order.deleting => (_canvas, colors.onSurfaceVariant),
+      OrderStatus.pending => (
+        colors.tertiaryContainer,
+        colors.onTertiaryContainer,
       ),
-      OrderStatus.rejected => (
-        theme.colorScheme.errorContainer,
-        theme.colorScheme.onErrorContainer,
+      OrderStatus.completed => (
+        colors.secondaryContainer,
+        colors.onSecondaryContainer,
       ),
-      _ => (const Color(0xFFE2EBF4), const Color(0xFF24465D)),
+      OrderStatus.rejected => (colors.errorContainer, colors.onErrorContainer),
+      _ => (colors.primaryContainer, colors.onPrimaryContainer),
     };
     return Card(
-      color: Colors.white,
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.picture_as_pdf_outlined, color: _teal),
-              const SizedBox(width: 14),
+              const _IconTile(icon: Icons.picture_as_pdf_outlined),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       order.draft.fileName,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      isStaff
-                          ? '${order.id} · ${order.draft.customerName}'
-                          : order.id,
-                      style: theme.textTheme.bodySmall,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 3,
+                      children: [
+                        Text(
+                          order.id,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        if (isStaff)
+                          Text(
+                            order.draft.customerName,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                      ],
                     ),
-                    const SizedBox(height: 9),
+                    const SizedBox(height: 12),
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         _StatusLabel(
                           order.deleting
@@ -565,13 +831,26 @@ class _OrderTile extends StatelessWidget {
                             const Color(0xFFFFE9BD),
                             const Color(0xFF684609),
                           ),
+                        if (order.status != OrderStatus.rejected)
+                          Text(
+                            '₱$displayedTotal',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                       ],
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 12),
-              const Icon(Icons.chevron_right),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Icon(
+                  Icons.chevron_right,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             ],
           ),
         ),
@@ -596,7 +875,7 @@ class _StatusLabel extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       child: Text(
         label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
           color: foreground,
           fontWeight: FontWeight.w700,
         ),

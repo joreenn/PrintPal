@@ -15,20 +15,30 @@ class OrderActionException implements Exception {
 }
 
 class OrderStore extends ChangeNotifier {
-  OrderStore._(this._repository, this._orders, this._rates);
+  OrderStore._(
+    this._repository,
+    this._orders,
+    this._rates,
+    this._currentOrderOnly,
+  );
 
-  static Future<OrderStore> open(OrderBackend repository) async {
+  static Future<OrderStore> open(
+    OrderBackend repository, {
+    bool currentOrderOnly = false,
+  }) async {
     final state = await repository.load();
     final store = OrderStore._(
       repository,
       List.unmodifiable(state.orders),
       state.rates,
+      currentOrderOnly,
     );
     store._watchOrders();
     return store;
   }
 
   final OrderBackend _repository;
+  final bool _currentOrderOnly;
   final Random _random = Random.secure();
   List<PrintOrder> _orders;
   RateTable _rates;
@@ -118,7 +128,10 @@ class OrderStore extends ChangeNotifier {
       createdAt: DateTime.now(),
     );
     await _repository.createOrder(item, pdf);
-    _publish([item, ..._orders.where((order) => order.id != id)], _rates);
+    _publish([
+      item,
+      if (!_currentOrderOnly) ..._orders.where((order) => order.id != id),
+    ], _rates);
     return id;
   });
 

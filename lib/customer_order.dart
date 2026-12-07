@@ -15,9 +15,11 @@ class NewPrintOrderScreen extends StatefulWidget {
     required this.rates,
     required this.onSubmit,
     required this.onPlaced,
+    this.pdfLimit = maxPdfBytes,
   });
 
   final RateTable rates;
+  final int pdfLimit;
   final Future<String> Function(OrderDraft, Uint8List) onSubmit;
   final void Function(String) onPlaced;
 
@@ -40,6 +42,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
   bool _selectingFile = false;
   PaperSize _paperSize = PaperSize.a4;
   PrintMode _mode = PrintMode.blackAndWhite;
+  bool _customPages = false;
   bool _doubleSided = false;
   DateTime? _preferredPickup;
 
@@ -66,8 +69,9 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
       );
       if (result == null || !mounted) return;
       final picked = result.files.single;
-      if (picked.size > maxPdfBytes) {
-        throw const FormatException(pdfSizeError);
+      if (picked.size > widget.pdfLimit) {
+        final megabytes = (widget.pdfLimit / 1000000).floor();
+        throw FormatException('Choose a PDF that is $megabytes MB or smaller.');
       }
       final path = picked.path;
       if (path == null || !picked.name.toLowerCase().endsWith('.pdf')) {
@@ -87,6 +91,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
         _pdf = bytes;
         _fileName = picked.name;
         _pageCount = count;
+        _customPages = false;
         _pages.clear();
         _colorPages.clear();
       });
@@ -112,13 +117,20 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
   }
 
   List<int> _selectedPages() {
-    if (_pages.text.trim().isEmpty) {
+    if (!_customPages) {
       if (_pageCount > maxPrintPages) {
         throw const FormatException(printPagesError);
       }
       return List.generate(_pageCount, (index) => index + 1);
     }
+    if (_pages.text.trim().isEmpty) {
+      throw const FormatException('Enter the pages to print.');
+    }
     return _parsePageRanges(_pages.text, _pageCount);
+  }
+
+  void _changeCopies(int copies) {
+    setState(() => _copies.text = copies.toString());
   }
 
   List<int> _selectedColorPages(List<int> pages) {
@@ -187,16 +199,13 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
   Future<void> _review() async {
     FocusScope.of(context).unfocus();
     final pdf = _pdf;
-    if (pdf == null) {
-      setState(() => _fileError = 'Choose a PDF to continue.');
+    if (pdf == null) return;
+    if (!_form.currentState!.validate()) {
+      _showValidationMessage(context, 'Check your print settings.');
+      return;
     }
-    if (!_form.currentState!.validate() || pdf == null) {
-      _showValidationMessage(
-        context,
-        pdf == null
-            ? 'Choose a PDF to continue.'
-            : 'Check your print settings.',
-      );
+    if (!_customPages && _pageCount > maxPrintPages) {
+      _showValidationMessage(context, printPagesError);
       return;
     }
     final quote = _estimate();
@@ -205,15 +214,14 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
     final pages = _selectedPages();
     final colorPages = _selectedColorPages(pages);
     final fileName = _fileName!;
+    final allPagesLabel = _pageCount == 1 ? '1 page' : '$_pageCount pages';
     final id = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => _ReviewOrderScreen(
           fileName: fileName,
           paperSize: _paperSize,
           mode: _mode,
-          pages: _pages.text.trim().isEmpty
-              ? 'All ($_pageCount pages)'
-              : _pages.text.trim(),
+          pages: _customPages ? _pages.text.trim() : 'All ($allPagesLabel)',
           colorPages: _colorPages.text.trim(),
           doubleSided: _doubleSided,
           instructions: _instructions.text.trim(),
@@ -247,15 +255,16 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final rate = widget.rates[_paperSize];
     final quote = _estimate();
+    final copies = int.tryParse(_copies.text);
+    final rate = widget.rates[_paperSize];
 
     return _OrderScaffold(
       title: 'New print order',
+      summaryLabel: 'Estimated total',
+      summaryAmount: quote?.total,
       action: FilledButton.icon(
-        onPressed: _selectingFile ? null : _review,
+        onPressed: _selectingFile || _pdf == null ? null : _review,
         label: const Text('Review order'),
         icon: const Icon(Icons.arrow_forward_rounded),
         iconAlignment: IconAlignment.end,
@@ -264,78 +273,22 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
         key: _form,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 24,
           children: [
-            _OrderSection(
-              title: 'Document',
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
               children: [
-                Material(
-                  color: colors.primaryContainer,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    onTap: _selectingFile ? null : _choosePdf,
-                    borderRadius: BorderRadius.circular(14),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.picture_as_pdf_outlined,
-                            color: colors.onPrimaryContainer,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _fileName ?? 'Choose PDF',
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    color: colors.onPrimaryContainer,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  _pdf == null
-                                      ? 'Select a file from your device'
-                                      : '$_pageCount ${_pageCount == 1 ? 'page' : 'pages'} · Tap to replace',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colors.onPrimaryContainer,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          if (_selectingFile)
-                            const SizedBox.square(
-                              dimension: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          else
-                            Icon(
-                              _pdf == null
-                                  ? Icons.upload_file_outlined
-                                  : Icons.check_circle_outline_rounded,
-                              color: colors.onPrimaryContainer,
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
+                _PdfSelection(
+                  fileName: _fileName,
+                  pageCount: _pageCount,
+                  maxMegabytes: (widget.pdfLimit / 1000000).floor(),
+                  selecting: _selectingFile,
+                  onChoose: _choosePdf,
                 ),
-                if (_fileError case final error?)
-                  Text(
-                    error,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.error,
-                    ),
-                  ),
+                if (_fileError case final error?) _FormError(message: error),
               ],
             ),
-            const SizedBox(height: 16),
             _OrderSection(
               title: 'Print settings',
               children: [
@@ -349,34 +302,53 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                   ],
                   onChanged: (size) => setState(() => _paperSize = size!),
                 ),
-                DropdownButtonFormField<PrintMode>(
-                  initialValue: _mode,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Print mode'),
-                  items: [
-                    for (final mode in PrintMode.values)
-                      DropdownMenuItem(value: mode, child: Text(mode.label)),
-                  ],
-                  onChanged: (mode) => setState(() => _mode = mode!),
+                _OrderOptions<PrintMode>(
+                  label: 'Print mode',
+                  value: _mode,
+                  options: const {
+                    PrintMode.blackAndWhite: 'Black & white',
+                    PrintMode.color: 'Color',
+                    PrintMode.mixed: 'Mixed',
+                  },
+                  onChanged: (mode) => setState(() => _mode = mode),
                 ),
-                TextFormField(
-                  enabled: _pdf != null,
-                  controller: _pages,
-                  autovalidateMode: AutovalidateMode.onUserInteraction,
-                  validator: _validatePages,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    labelText: 'Pages to print',
-                    hintText: 'All pages',
-                    helperText: _pdf == null
-                        ? 'Choose a PDF to select pages.'
-                        : 'Leave blank for all pages, or enter ranges like 1-5, 9.',
-                    helperMaxLines: 2,
-                  ),
+                _ReviewDetail(
+                  label: 'Per side',
+                  value:
+                      '${_peso(rate.blackAndWhite)} B&W · ${_peso(rate.color)} color',
                 ),
-                if (_mode == PrintMode.mixed)
+                _OrderOptions<bool>(
+                  label: 'Sides',
+                  value: _doubleSided,
+                  options: const {false: 'Single-sided', true: 'Double-sided'},
+                  onChanged: (value) => setState(() => _doubleSided = value),
+                ),
+              ],
+            ),
+            _OrderSection(
+              title: 'Pages and copies',
+              children: [
+                _OrderOptions<bool>(
+                  label: 'Pages to print',
+                  value: _customPages,
+                  options: const {false: 'All pages', true: 'Custom range'},
+                  onChanged: _pdf == null
+                      ? null
+                      : (value) => setState(() => _customPages = value),
+                ),
+                if (_customPages)
                   TextFormField(
-                    enabled: _pdf != null,
+                    controller: _pages,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    validator: _validatePages,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Page range',
+                      hintText: 'e.g. 1-5, 9',
+                    ),
+                  ),
+                if (_mode == PrintMode.mixed && _pdf != null)
+                  TextFormField(
                     controller: _colorPages,
                     autovalidateMode: AutovalidateMode.onUserInteraction,
                     validator: _validateColorPages,
@@ -384,9 +356,6 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Color pages',
                       hintText: 'e.g. 9, 10',
-                      helperText:
-                          'Other selected pages use the black-and-white rate.',
-                      helperMaxLines: 2,
                     ),
                   ),
                 TextFormField(
@@ -404,17 +373,30 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                     return null;
                   },
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'Copies'),
-                ),
-                DropdownButtonFormField<bool>(
-                  initialValue: _doubleSided,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Sides'),
-                  items: const [
-                    DropdownMenuItem(value: false, child: Text('Single-sided')),
-                    DropdownMenuItem(value: true, child: Text('Double-sided')),
-                  ],
-                  onChanged: (value) => setState(() => _doubleSided = value!),
+                  textAlign: TextAlign.center,
+                  decoration: InputDecoration(
+                    labelText: 'Copies',
+                    prefixIcon: IconButton(
+                      onPressed:
+                          copies != null &&
+                              copies > 1 &&
+                              copies <= maxPrintCopies
+                          ? () => _changeCopies(copies - 1)
+                          : null,
+                      tooltip: 'One fewer copy',
+                      icon: const Icon(Icons.remove_rounded),
+                    ),
+                    suffixIcon: IconButton(
+                      onPressed:
+                          copies != null &&
+                              copies >= 1 &&
+                              copies < maxPrintCopies
+                          ? () => _changeCopies(copies + 1)
+                          : null,
+                      tooltip: 'One more copy',
+                      icon: const Icon(Icons.add_rounded),
+                    ),
+                  ),
                 ),
                 TextFormField(
                   controller: _instructions,
@@ -423,25 +405,6 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                   decoration: const InputDecoration(
                     labelText: 'Printing instructions (optional)',
                     alignLabelWithHint: true,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _OrderSection(
-              title: 'Estimated total',
-              children: [
-                Text(
-                  quote == null ? '—' : _peso(quote.total),
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Text(
-                  'Per printed side · B&W ${_peso(rate.blackAndWhite)} · Color ${_peso(rate.color)}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -490,6 +453,7 @@ class _ReviewOrderScreen extends StatefulWidget {
 
 class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
   final _form = GlobalKey<FormState>();
+  final _contact = GlobalKey();
   final _pickupField = GlobalKey<FormFieldState<DateTime>>();
   bool _submitting = false;
 
@@ -526,10 +490,16 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
   Future<void> _placeOrder() async {
     if (_submitting) return;
     if (!_form.currentState!.validate()) {
-      _showValidationMessage(
-        context,
-        'Check your contact details and pickup time.',
-      );
+      FocusScope.of(context).unfocus();
+      if (_contact.currentContext case final contact?) {
+        await Scrollable.ensureVisible(
+          contact,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      }
       return;
     }
     final pickup = _pickupField.currentState!.value!;
@@ -565,51 +535,94 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
       canPop: !_submitting,
       child: _OrderScaffold(
         title: 'Review order',
-        action: FilledButton(
+        summaryLabel: 'Estimated total',
+        summaryAmount: quote.total,
+        action: FilledButton.icon(
           onPressed: _submitting ? null : _placeOrder,
-          child: Text(_submitting ? 'Placing order…' : 'Place order'),
+          icon: _submitting
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.check_rounded),
+          label: Text(_submitting ? 'Placing order…' : 'Place order'),
         ),
         child: Form(
           key: _form,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 24,
             children: [
               _OrderSection(
-                title: widget.fileName,
+                title: 'Print summary',
                 children: [
-                  Text(
-                    '${widget.paperSize.label} · $copiesLabel · $sidesLabel',
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: colors.outlineVariant),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        spacing: 12,
+                        children: [
+                          Icon(
+                            Icons.picture_as_pdf_outlined,
+                            color: colors.primary,
+                          ),
+                          Expanded(
+                            child: Text(
+                              widget.fileName,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                  Text('${widget.mode.label} · Pages ${widget.pages}'),
+                  _ReviewDetail(label: 'Paper', value: widget.paperSize.label),
+                  _ReviewDetail(
+                    label: 'Layout',
+                    value: '$copiesLabel · $sidesLabel',
+                  ),
+                  _ReviewDetail(label: 'Print mode', value: widget.mode.label),
+                  _ReviewDetail(label: 'Pages', value: widget.pages),
                   if (widget.mode == PrintMode.mixed)
-                    Text('Color pages: ${widget.colorPages}'),
-                  if (widget.instructions.isNotEmpty) Text(widget.instructions),
-                  const Divider(),
+                    _ReviewDetail(
+                      label: 'Color pages',
+                      value: widget.colorPages,
+                    ),
+                  if (widget.instructions.isNotEmpty)
+                    _ReviewDetail(
+                      label: 'Instructions',
+                      value: widget.instructions,
+                    ),
+                ],
+              ),
+              _OrderSection(
+                title: 'Price breakdown',
+                children: [
                   if (quote.blackAndWhitePages > 0)
                     _PriceLine(
                       label: 'Black & white',
-                      calculation:
-                          '${quote.blackAndWhitePages} × ${quote.copies} × ${_peso(quote.rate.blackAndWhite)}',
+                      sides: quote.blackAndWhitePages,
+                      copies: quote.copies,
+                      rate: quote.rate.blackAndWhite,
                       subtotal: quote.blackAndWhiteSubtotal,
                     ),
                   if (quote.colorPages > 0)
                     _PriceLine(
                       label: 'Color',
-                      calculation:
-                          '${quote.colorPages} × ${quote.copies} × ${_peso(quote.rate.color)}',
+                      sides: quote.colorPages,
+                      copies: quote.copies,
+                      rate: quote.rate.color,
                       subtotal: quote.colorSubtotal,
                     ),
-                  const Divider(),
-                  _PriceLine(
-                    label: 'Estimated total',
-                    calculation: 'Charged per printed side',
-                    subtotal: quote.total,
-                    total: true,
-                  ),
                 ],
               ),
-              const SizedBox(height: 16),
               _OrderSection(
+                key: _contact,
                 title: 'Contact and pickup',
                 children: [
                   TextFormField(
@@ -660,6 +673,7 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
                           : TimeOfDay.fromDateTime(pickup).format(context);
                       return InkWell(
                         onTap: _submitting ? null : _choosePickup,
+                        canRequestFocus: !_submitting,
                         borderRadius: BorderRadius.circular(12),
                         child: InputDecorator(
                           decoration: InputDecoration(
@@ -677,18 +691,7 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
                       );
                     },
                   ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              _OrderSection(
-                title: 'Pay at pickup',
-                children: [
-                  Text(
-                    'The shop will confirm the pickup time and total. If the price changes, you’ll approve the new total before printing.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
+                  const _ReviewDetail(label: 'Payment', value: 'At pickup'),
                 ],
               ),
             ],
@@ -699,29 +702,204 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
   }
 }
 
+class _PdfSelection extends StatelessWidget {
+  const _PdfSelection({
+    required this.fileName,
+    required this.pageCount,
+    required this.maxMegabytes,
+    required this.selecting,
+    required this.onChoose,
+  });
+
+  final String? fileName;
+  final int pageCount;
+  final int maxMegabytes;
+  final bool selecting;
+  final VoidCallback onChoose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final title = fileName ?? 'Choose PDF';
+    final detail = fileName == null
+        ? 'Up to $maxMegabytes MB'
+        : '$pageCount ${pageCount == 1 ? 'page' : 'pages'}';
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Semantics(
+        button: true,
+        enabled: !selecting,
+        hint: fileName == null ? null : 'Replace PDF',
+        child: InkWell(
+          onTap: selecting ? null : onChoose,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              spacing: 12,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Icon(
+                      fileName == null
+                          ? Icons.upload_file_outlined
+                          : Icons.picture_as_pdf_outlined,
+                      size: 24,
+                      color: colors.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [
+                      Text(
+                        selecting ? 'Checking PDF…' : title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      Text(detail, style: theme.textTheme.bodyMedium),
+                    ],
+                  ),
+                ),
+                if (selecting)
+                  const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else if (fileName == null)
+                  Icon(Icons.add_rounded, color: colors.primary)
+                else
+                  Text(
+                    'Replace',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: colors.primary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FormError extends StatelessWidget {
+  const _FormError({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [
+          Icon(Icons.error_outline_rounded, color: colors.error, size: 18),
+          Expanded(
+            child: Text(
+              message,
+              style: theme.textTheme.bodyMedium?.copyWith(color: colors.error),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReviewDetail extends StatelessWidget {
+  const _ReviewDetail({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Expanded(
+          flex: 2,
+          child: Text(
+            value,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _OrderScaffold extends StatelessWidget {
   const _OrderScaffold({
     required this.title,
+    required this.summaryLabel,
+    required this.summaryAmount,
     required this.action,
     required this.child,
   });
 
   final String title;
+  final String summaryLabel;
+  final int? summaryAmount;
   final Widget action;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final total = Text(
+      summaryAmount == null ? '—' : _peso(summaryAmount!),
+      style: theme.textTheme.titleLarge?.copyWith(
+        fontWeight: FontWeight.w800,
+        color: colors.onSurface,
+      ),
+    );
+    final label = Text(summaryLabel, style: theme.textTheme.labelLarge);
     return Scaffold(
       appBar: AppBar(title: Text(title)),
-      body: SingleChildScrollView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620),
-            child: child,
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 620),
+              child: child,
+            ),
           ),
         ),
       ),
@@ -732,12 +910,48 @@ class _OrderScaffold extends StatelessWidget {
         ),
         child: SafeArea(
           top: false,
-          minimum: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          minimum: const EdgeInsets.fromLTRB(20, 12, 20, 12),
           child: Align(
             heightFactor: 1,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 620),
-              child: SizedBox(width: double.infinity, child: action),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compact =
+                      constraints.maxWidth >= 340 &&
+                      MediaQuery.textScalerOf(context).scale(16) <= 18;
+                  if (compact) {
+                    return Row(
+                      spacing: 16,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [label, total],
+                          ),
+                        ),
+                        Expanded(flex: 2, child: action),
+                      ],
+                    );
+                  }
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 8,
+                    children: [
+                      Row(
+                        spacing: 12,
+                        children: [
+                          Expanded(child: label),
+                          Flexible(child: total),
+                        ],
+                      ),
+                      action,
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -747,7 +961,7 @@ class _OrderScaffold extends StatelessWidget {
 }
 
 class _OrderSection extends StatelessWidget {
-  const _OrderSection({required this.title, required this.children});
+  const _OrderSection({super.key, required this.title, required this.children});
 
   final String title;
   final List<Widget> children;
@@ -755,58 +969,89 @@ class _OrderSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
-          children: [
-            Text(
-              title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            ...children,
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        const Divider(height: 1),
+        Semantics(
+          header: true,
+          child: Text(title, style: theme.textTheme.titleLarge),
         ),
-      ),
+        ...children,
+      ],
     );
   }
+}
+
+class _OrderOptions<T> extends StatelessWidget {
+  const _OrderOptions({
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  final String label;
+  final T value;
+  final Map<T, String> options;
+  final ValueChanged<T>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 4,
+    children: [
+      Text(label, style: Theme.of(context).textTheme.titleSmall),
+      Wrap(
+        spacing: 8,
+        children: [
+          for (final option in options.entries)
+            ChoiceChip(
+              label: Text(option.value),
+              selected: value == option.key,
+              materialTapTargetSize: MaterialTapTargetSize.padded,
+              onSelected: onChanged == null
+                  ? null
+                  : (_) => onChanged!(option.key),
+            ),
+        ],
+      ),
+    ],
+  );
 }
 
 class _PriceLine extends StatelessWidget {
   const _PriceLine({
     required this.label,
-    required this.calculation,
+    required this.sides,
+    required this.copies,
+    required this.rate,
     required this.subtotal,
-    this.total = false,
   });
 
   final String label;
-  final String calculation;
+  final int sides;
+  final int copies;
+  final int rate;
   final int subtotal;
-  final bool total;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final sidesLabel = sides == 1 ? '1 side' : '$sides sides';
+    final copiesLabel = copies == 1 ? '1 copy' : '$copies copies';
     return Row(
       children: [
         Expanded(
+          flex: 2,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(label, style: theme.textTheme.titleSmall),
               Text(
-                calculation,
-                style: theme.textTheme.bodySmall?.copyWith(
+                '$sidesLabel × $copiesLabel × ${_peso(rate)}',
+                style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
@@ -814,14 +1059,17 @@ class _PriceLine extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 12),
-        Text(
-          _peso(subtotal),
-          style: total
-              ? theme.textTheme.titleLarge?.copyWith(
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.w800,
-                )
-              : theme.textTheme.titleSmall,
+        Flexible(
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: Text(
+              _peso(subtotal),
+              textAlign: TextAlign.end,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
         ),
       ],
     );

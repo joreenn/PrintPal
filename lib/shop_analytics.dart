@@ -1,0 +1,487 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import 'order_models.dart';
+
+class ShopAnalytics extends StatefulWidget {
+  const ShopAnalytics({super.key, required this.orders, this.syncNotice});
+
+  final List<PrintOrder> orders;
+  final Widget? syncNotice;
+
+  @override
+  State<ShopAnalytics> createState() => _ShopAnalyticsState();
+}
+
+enum _Period {
+  week(7, '7 days'),
+  month(30, '30 days');
+
+  const _Period(this.days, this.label);
+  final int days;
+  final String label;
+}
+
+enum _Metric {
+  orders('Orders', 'Orders by day'),
+  paid('Payments', 'Paid totals by order date');
+
+  const _Metric(this.label, this.heading);
+  final String label;
+  final String heading;
+
+  int value(_DailyTotals day) => switch (this) {
+    orders => day.orders,
+    paid => day.paid,
+  };
+
+  String format(MaterialLocalizations labels, int amount) => switch (this) {
+    orders => labels.formatDecimal(amount),
+    paid => '₱${labels.formatDecimal(amount)}',
+  };
+}
+
+class _DailyTotals {
+  _DailyTotals(this.date);
+
+  final DateTime date;
+  int orders = 0;
+  int paid = 0;
+}
+
+class _AnalyticsTotals {
+  _AnalyticsTotals(List<PrintOrder> orders, int days, DateTime now) {
+    final dates = <DateTime, _DailyTotals>{};
+    for (var offset = days - 1; offset >= 0; offset--) {
+      final date = DateTime(now.year, now.month, now.day - offset);
+      dates[date] = _DailyTotals(date);
+    }
+    daily = dates.values.toList(growable: false);
+
+    for (final order in orders) {
+      if (order.deleting) continue;
+      final day = dates[DateUtils.dateOnly(order.createdAt.toLocal())];
+      if (day == null) continue;
+      received++;
+      day.orders++;
+      statuses.update(order.status, (count) => count + 1, ifAbsent: () => 1);
+      if (order.paid && order.status == OrderStatus.completed) {
+        paid += order.total;
+        day.paid += order.total;
+      }
+    }
+  }
+
+  late final List<_DailyTotals> daily;
+  final statuses = <OrderStatus, int>{};
+  int received = 0;
+  int paid = 0;
+}
+
+class _ShopAnalyticsState extends State<ShopAnalytics> {
+  _Period _period = _Period.week;
+  _Metric _metric = _Metric.orders;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final labels = MaterialLocalizations.of(context);
+    final totals = _AnalyticsTotals(
+      widget.orders,
+      _period.days,
+      DateTime.now(),
+    );
+    final first = labels.formatShortMonthDay(totals.daily.first.date);
+    final last = labels.formatShortMonthDay(totals.daily.last.date);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+      children: [
+        if (widget.syncNotice case final notice?) ...[
+          notice,
+          const SizedBox(height: 16),
+        ],
+        Semantics(
+          header: true,
+          child: Text('Analytics', style: theme.textTheme.headlineMedium),
+        ),
+        const SizedBox(height: 4),
+        Text('$first – $last', style: theme.textTheme.bodyLarge),
+        const SizedBox(height: 16),
+        SegmentedButton<_Period>(
+          segments: [
+            for (final period in _Period.values)
+              ButtonSegment(value: period, label: Text(period.label)),
+          ],
+          selected: {_period},
+          onSelectionChanged: (selected) =>
+              setState(() => _period = selected.single),
+          showSelectedIcon: false,
+          expandedInsets: EdgeInsets.zero,
+          style: _segmentStyle,
+        ),
+        const SizedBox(height: 20),
+        _Summary(totals: totals),
+        const SizedBox(height: 16),
+        if (totals.received == 0)
+          const _Section(
+            title: 'No orders in this period',
+            child: Text('Orders will appear here once they are placed.'),
+          )
+        else ...[
+          _Section(
+            title: _metric.heading,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SegmentedButton<_Metric>(
+                  segments: [
+                    for (final metric in _Metric.values)
+                      ButtonSegment(value: metric, label: Text(metric.label)),
+                  ],
+                  selected: {_metric},
+                  onSelectionChanged: (selected) =>
+                      setState(() => _metric = selected.single),
+                  showSelectedIcon: false,
+                  expandedInsets: EdgeInsets.zero,
+                  style: _segmentStyle,
+                ),
+                const SizedBox(height: 20),
+                _ActivityChart(days: totals.daily, metric: _metric),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          _Section(
+            title: 'Order status',
+            child: _StatusChart(totals: totals),
+          ),
+          const SizedBox(height: 12),
+          const Text('Based on orders currently saved in PrintPal.'),
+        ],
+      ],
+    );
+  }
+}
+
+const _segmentStyle = ButtonStyle(
+  minimumSize: WidgetStatePropertyAll(Size(0, 48)),
+);
+
+class _Summary extends StatelessWidget {
+  const _Summary({required this.totals});
+
+  final _AnalyticsTotals totals;
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = MaterialLocalizations.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 12.0;
+        final minPairWidth =
+            272 * MediaQuery.textScalerOf(context).scale(14) / 14;
+        final width = constraints.maxWidth >= minPairWidth
+            ? (constraints.maxWidth - gap) / 2
+            : constraints.maxWidth;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            SizedBox(
+              width: width,
+              child: _MetricCard(
+                label: 'Orders placed',
+                value: _Metric.orders.format(labels, totals.received),
+                emphasis: true,
+              ),
+            ),
+            SizedBox(
+              width: width,
+              child: _MetricCard(
+                label: 'Paid total',
+                value: _Metric.paid.format(labels, totals.paid),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MetricCard extends StatelessWidget {
+  const _MetricCard({
+    required this.label,
+    required this.value,
+    this.emphasis = false,
+  });
+
+  final String label;
+  final String value;
+  final bool emphasis;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final foreground = emphasis ? colors.onPrimary : colors.onSurface;
+    return Card(
+      color: emphasis ? colors.primary : colors.surface,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: theme.textTheme.titleSmall?.copyWith(color: foreground),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              value,
+              style: theme.textTheme.headlineSmall?.copyWith(color: foreground),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+          ),
+          const SizedBox(height: 12),
+          child,
+        ],
+      ),
+    ),
+  );
+}
+
+class _ActivityChart extends StatelessWidget {
+  const _ActivityChart({required this.days, required this.metric});
+
+  final List<_DailyTotals> days;
+  final _Metric metric;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final labels = MaterialLocalizations.of(context);
+    final values = days.map(metric.value).toList(growable: false);
+    final peak = values.reduce(math.max);
+    if (peak == 0) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: Text('No paid orders in this period.'),
+      );
+    }
+    final middle = (peak / 2).ceil();
+    final ceiling = peak == 1 ? 1 : middle * 2;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ExcludeSemantics(
+          child: DefaultTextStyle(
+            style: theme.textTheme.bodySmall!.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            child: Table(
+              columnWidths: const {
+                0: IntrinsicColumnWidth(),
+                1: FlexColumnWidth(),
+              },
+              children: [
+                TableRow(
+                  children: [
+                    SizedBox(
+                      height: 136,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            _tick(labels, ceiling),
+                            if (ceiling > 1) _tick(labels, middle),
+                            _tick(labels, 0),
+                          ],
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      height: 136,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Divider(
+                                  height: 1,
+                                  color: colors.outlineVariant,
+                                ),
+                                if (ceiling > 1)
+                                  Divider(
+                                    height: 1,
+                                    color: colors.outlineVariant,
+                                  ),
+                                Divider(
+                                  height: 1,
+                                  color: colors.outlineVariant,
+                                ),
+                              ],
+                            ),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final value in values)
+                                  Expanded(
+                                    child: FractionallySizedBox(
+                                      alignment: Alignment.bottomCenter,
+                                      widthFactor: 0.66,
+                                      heightFactor: value / ceiling,
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: colors.primary,
+                                          borderRadius:
+                                              const BorderRadius.vertical(
+                                                top: Radius.circular(4),
+                                              ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                TableRow(
+                  children: [
+                    const SizedBox.shrink(),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            labels.formatShortMonthDay(days.first.date),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            labels.formatShortMonthDay(
+                              days[days.length ~/ 2].date,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            labels.formatShortMonthDay(days.last.date),
+                            textAlign: TextAlign.end,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        ExpansionTile(
+          title: const Text('Daily breakdown'),
+          tilePadding: EdgeInsets.zero,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          children: [
+            for (final day in days)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(labels.formatFullDate(day.date)),
+                subtitle: Text(metric.format(labels, metric.value(day))),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _tick(MaterialLocalizations labels, int value) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 72),
+    child: Text(metric.format(labels, value)),
+  );
+}
+
+class _StatusChart extends StatelessWidget {
+  const _StatusChart({required this.totals});
+
+  final _AnalyticsTotals totals;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final labels = MaterialLocalizations.of(context);
+    return Column(
+      children: [
+        for (final status in OrderStatus.values)
+          if (totals.statuses[status] case final count?)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Text(status.label)),
+                      const SizedBox(width: 8),
+                      Text(
+                        labels.formatDecimal(count),
+                        style: theme.textTheme.titleSmall,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ExcludeSemantics(
+                    child: LinearProgressIndicator(
+                      value: count / totals.received,
+                      minHeight: 8,
+                      borderRadius: BorderRadius.circular(8),
+                      backgroundColor: colors.surfaceContainerLow,
+                      color: colors.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+}
