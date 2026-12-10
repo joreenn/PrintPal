@@ -178,7 +178,9 @@ service cloud.firestore {
         (before.status == 'pending' && after.status == 'accepted' &&
           instant(after.confirmedPickup) && changed.hasOnly(['status', 'confirmedPickup'])) ||
         (before.status == 'pending' && after.status == 'rejected' &&
-          text(after.rejectionReason) && changed.hasOnly(['status', 'rejectionReason'])) ||
+          text(after.rejectionReason) &&
+          changed.hasOnly(['status', 'rejectionReason', 'rejectedAt']) &&
+          (!changed.hasAny(['rejectedAt']) || after.get('rejectedAt', null) == request.time)) ||
         (before.status == 'accepted' && after.status == 'printing' &&
           (before.revisedTotal == null || before.revisionApproved == true) &&
           changed.hasOnly(['status'])) ||

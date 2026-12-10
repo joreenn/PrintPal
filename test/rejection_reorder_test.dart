@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:print_pal/customer_order.dart';
@@ -7,6 +11,54 @@ import 'package:print_pal/order_repository.dart';
 import 'package:print_pal/order_store.dart';
 
 void main() {
+  test('the local rejection timestamp is saved with the decision', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'printpal_rejection_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final repository = OrderRepository(directory);
+    final order = _sampleOrder();
+    await repository.createOrder(
+      order,
+      Uint8List.fromList('%PDF-1.7'.codeUnits),
+    );
+    final store = await OrderStore.open(repository);
+    addTearDown(store.dispose);
+
+    final before = DateTime.now();
+    await store.reject(order.id, 'Print settings unavailable.');
+    final saved = (await repository.load()).orders.single;
+    expect(saved.rejectedAt, isNotNull);
+    expect(saved.rejectedAt!.isBefore(before), isFalse);
+    expect(saved.rejectedAt!.isAfter(DateTime.now()), isFalse);
+    expect(saved.rejectedAt, store.order(order.id)?.rejectedAt);
+    expect(saved.rejectionReason, 'Print settings unavailable.');
+    await expectLater(
+      store.reject(order.id, 'Second decision'),
+      throwsA(isA<OrderActionException>()),
+    );
+    expect(
+      (await repository.load()).orders.single.rejectedAt,
+      saved.rejectedAt,
+    );
+    final legacy = saved.toJson()..remove('rejectedAt');
+    expect(PrintOrder.fromJson(legacy).rejectedAt, isNull);
+  });
+
+  test(
+    'a confirmed timestamp survives the completion of the same write',
+    () async {
+      final timestamp = DateTime.utc(2026, 12, 10, 8, 15, 42);
+      final backend = _FirestoreTimestampBackend(_sampleOrder(), timestamp);
+      addTearDown(backend.updates.close);
+      final store = await OrderStore.open(backend);
+      addTearDown(store.dispose);
+
+      await store.reject(backend.order.id, 'Shop closed.');
+      expect(store.order(backend.order.id)?.rejectedAt, timestamp);
+    },
+  );
+
   testWidgets('staff feedback is required and kept if saving fails', (
     tester,
   ) async {
@@ -172,5 +224,26 @@ class _TestBackend extends Fake implements OrderBackend {
       throw StateError('Save failed');
     }
     return order = change(order);
+  }
+}
+
+class _FirestoreTimestampBackend extends _TestBackend {
+  _FirestoreTimestampBackend(super.order, this.timestamp);
+
+  final DateTime timestamp;
+  final updates = StreamController<OrderData>.broadcast(sync: true);
+
+  @override
+  Stream<OrderData> watch() => updates.stream;
+
+  @override
+  Future<PrintOrder> updateOrder(
+    String id,
+    PrintOrder Function(PrintOrder) change,
+  ) async {
+    final pendingTimestamp = await super.updateOrder(id, change);
+    order = pendingTimestamp.copyWith(rejectedAt: timestamp);
+    updates.add((orders: [order], rates: RateTable.defaults));
+    return pendingTimestamp;
   }
 }

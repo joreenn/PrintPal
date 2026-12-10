@@ -258,7 +258,20 @@ class OrderStore extends ChangeNotifier {
           }
           return change(item);
         });
-        _publish(_orders.map((item) => item.id == id ? updated : item), _rates);
+        _publish(
+          _orders.map((item) {
+            if (item.id != id) return item;
+            // The Firestore listener can deliver the server timestamp first.
+            if (updated.status == OrderStatus.rejected &&
+                updated.rejectedAt == null &&
+                item.status == OrderStatus.rejected &&
+                item.rejectedAt != null) {
+              return item;
+            }
+            return updated;
+          }),
+          _rates,
+        );
       });
 
   Future<T> _serialize<T>(Future<T> Function() action) {

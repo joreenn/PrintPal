@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:print_pal/order_display.dart';
 import 'package:print_pal/order_models.dart';
 import 'package:print_pal/order_rejection_reason.dart';
 import 'package:print_pal/shop_analytics.dart';
@@ -181,6 +183,110 @@ void main() {
     expect(find.text('Other'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('rejection details show matching orders, exact reasons and times', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final today = DateUtils.dateOnly(DateTime.now());
+    DateTime day(int offset) =>
+        DateTime(today.year, today.month, today.day + offset);
+    final newestStamp = today.add(const Duration(hours: 10, minutes: 5));
+    final earlierStamp = today.add(const Duration(hours: 9, minutes: 40));
+    final unreadable =
+        '${OrderRejectionReason.unreadablePdf.feedback}\n\nBlank page 2.';
+    final paper = OrderRejectionReason.paperUnavailable.feedback!;
+    final orders = [
+      _order(
+        day(-2),
+        OrderStatus.rejected,
+        id: 'PP-LEGACY23',
+        rejectionReason: 'Original note.',
+      ),
+      _order(
+        day(-1),
+        OrderStatus.rejected,
+        id: 'PP-PAPER234',
+        rejectionReason: paper,
+        rejectedAt: earlierStamp,
+      ),
+      _order(
+        day(-2),
+        OrderStatus.rejected,
+        id: 'PP-PDF23456',
+        rejectionReason: unreadable,
+        rejectedAt: newestStamp,
+      ),
+      _order(
+        day(-5),
+        OrderStatus.rejected,
+        id: 'PP-OUTSIDE5',
+        rejectionReason: 'Outside selected order date.',
+        rejectedAt: newestStamp,
+      ),
+      _order(
+        today,
+        OrderStatus.rejected,
+        id: 'PP-DELETED5',
+        rejectionReason: 'Removed order.',
+        deleting: true,
+      ),
+    ];
+    final samples =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    String? copied;
+    samples.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => samples.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(_screen(orders));
+    await _chooseCustomDates(tester, day(-2), today);
+    await tester.scrollUntilVisible(find.text('Rejected'), 170);
+    await tester.tap(find.text('Rejected'));
+    await tester.pumpAndSettle();
+    final title = find.text('Rejected orders');
+    expect(title, findsOneWidget);
+    expect(find.text('3 records'), findsOneWidget);
+    expect(find.text('PP-PDF23456'), findsOneWidget);
+    expect(find.text(unreadable), findsOneWidget);
+    expect(
+      find.text(
+        'Rejected ${formatOrderDateTime(tester.element(title), newestStamp, includeYear: true)}',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(find.text('PP-PDF23456')).dy,
+      lessThan(tester.getTopLeft(find.text('PP-PAPER234')).dy),
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Rejection time unavailable'),
+      130,
+    );
+    expect(find.text('Original note.'), findsOneWidget);
+    expect(find.text('PP-OUTSIDE5'), findsNothing);
+    expect(find.text('PP-DELETED5'), findsNothing);
+    await tester.scrollUntilVisible(find.text('All reasons'), -180);
+    await tester.tap(find.text('All reasons'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unreadable PDF').last);
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 3 records'), findsOneWidget);
+    expect(find.text('PP-PAPER234'), findsNothing);
+    await tester.tap(find.byTooltip('Copy order number'));
+    await tester.pumpAndSettle();
+    expect(copied, 'PP-PDF23456');
+    expect(find.text('Order number copied.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Future<void> _chooseCustomDates(
@@ -227,8 +333,10 @@ PrintOrder _order(
   bool deleting = false,
   int? revisedTotal,
   String? rejectionReason,
+  DateTime? rejectedAt,
+  String id = 'PP-2345ABCD',
 }) => PrintOrder(
-  id: 'PP-2345ABCD',
+  id: id,
   draft: OrderDraft(
     fileName: 'sample.pdf',
     pageCount: 1,
@@ -256,4 +364,5 @@ PrintOrder _order(
   revisedTotal: revisedTotal,
   revisionApproved: revisedTotal != null,
   rejectionReason: rejectionReason,
+  rejectedAt: rejectedAt,
 );

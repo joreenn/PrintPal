@@ -253,12 +253,17 @@ class FirebaseOrderRepository implements OrderBackend {
   ) => _firestore.runTransaction((transaction) async {
     final document = _orders.doc(id);
     final data = _requireOrder(await transaction.get(document));
-    final current = PrintOrder.fromJson(data);
+    final current = _readOrder(data);
     if (current.deleting) {
       throw const OrderActionException('This order is being deleted.');
     }
     final updated = change(current);
-    transaction.update(document, updated.toJson());
+    final updates = updated.toJson()..remove('rejectedAt');
+    if (current.status == OrderStatus.pending &&
+        updated.status == OrderStatus.rejected) {
+      updates['rejectedAt'] = FieldValue.serverTimestamp();
+    }
+    transaction.update(document, updates);
     return updated;
   });
 
@@ -278,7 +283,7 @@ class FirebaseOrderRepository implements OrderBackend {
         ) async {
           final data = (await transaction.get(document)).data();
           if (data == null) return null;
-          final order = PrintOrder.fromJson(data);
+          final order = _readOrder(data);
           validate(order);
           final usesCloudinary = data['pdfBackend'] == 'cloudinary';
           final ownerId = data['ownerId'] as String;
@@ -368,7 +373,7 @@ class FirebaseOrderRepository implements OrderBackend {
     final data = snapshot.data();
     if (data == null) return null;
     try {
-      final order = PrintOrder.fromJson(data);
+      final order = _readOrder(data);
       return _isStaff || !order.deleting ? order : null;
     } catch (error) {
       if (error is! TypeError &&
@@ -380,6 +385,14 @@ class FirebaseOrderRepository implements OrderBackend {
       debugPrint('Unable to read Firestore order ${snapshot.id}.');
       return null;
     }
+  }
+
+  static PrintOrder _readOrder(Map<String, dynamic> data) {
+    final order = PrintOrder.fromJson(data);
+    final timestamp = data['rejectedAt'];
+    return timestamp is Timestamp
+        ? order.copyWith(rejectedAt: timestamp.toDate())
+        : order;
   }
 
   RateTable _decodeRates(DocumentSnapshot<Map<String, dynamic>> snapshot) {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'order_models.dart';
 import 'order_rejection_reason.dart';
+import 'rejected_orders.dart';
 
 class ShopAnalytics extends StatefulWidget {
   const ShopAnalytics({super.key, required this.orders, this.syncNotice});
@@ -81,6 +82,7 @@ class _AnalyticsTotals {
       bucket.orders++;
       statuses.update(order.status, (count) => count + 1, ifAbsent: () => 1);
       if (order.status == OrderStatus.rejected) {
+        rejectedOrders.add(order);
         final reason = OrderRejectionReason.fromFeedback(order.rejectionReason);
         rejectionReasons.update(
           reason,
@@ -102,6 +104,7 @@ class _AnalyticsTotals {
   late final List<_DateTotals> activity;
   late final int daysPerBar;
   final statuses = <OrderStatus, int>{};
+  final rejectedOrders = <PrintOrder>[];
   final rejectionReasons = <OrderRejectionReason, int>{};
   int received = 0;
   int paid = 0;
@@ -235,7 +238,21 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
           const SizedBox(height: 16),
           _Section(
             title: 'Order status',
-            child: _StatusChart(totals: totals),
+            child: _StatusChart(
+              totals: totals,
+              onOpenRejected: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => RejectedOrdersScreen(
+                    orders: totals.rejectedOrders,
+                    dateRange: _formatRange(
+                      range.start,
+                      range.end,
+                      labels.formatShortDate,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
           const SizedBox(height: 16),
           _Section(
@@ -556,9 +573,10 @@ class _ActivityChart extends StatelessWidget {
 }
 
 class _StatusChart extends StatelessWidget {
-  const _StatusChart({required this.totals});
+  const _StatusChart({required this.totals, required this.onOpenRejected});
 
   final _AnalyticsTotals totals;
+  final VoidCallback onOpenRejected;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -569,6 +587,7 @@ class _StatusChart extends StatelessWidget {
             label: status.label,
             count: count,
             share: count / totals.received,
+            onTap: status == OrderStatus.rejected ? onOpenRejected : null,
           ),
     ],
   );
@@ -606,18 +625,20 @@ class _CategoryBar extends StatelessWidget {
     required this.label,
     required this.count,
     required this.share,
+    this.onTap,
   });
 
   final String label;
   final int count;
   final double share;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final labels = MaterialLocalizations.of(context);
-    return Padding(
+    final content = Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
         children: [
@@ -630,6 +651,12 @@ class _CategoryBar extends StatelessWidget {
                   labels.formatDecimal(count),
                   style: theme.textTheme.titleSmall,
                 ),
+                if (onTap != null) ...[
+                  const SizedBox(width: 8),
+                  const ExcludeSemantics(
+                    child: Icon(Icons.chevron_right_rounded),
+                  ),
+                ],
               ],
             ),
           ),
@@ -639,11 +666,31 @@ class _CategoryBar extends StatelessWidget {
               value: share,
               minHeight: 8,
               borderRadius: BorderRadius.circular(8),
-              backgroundColor: colors.surfaceContainerLow,
+              backgroundColor: onTap == null
+                  ? colors.surfaceContainerLow
+                  : colors.surface,
               color: colors.primary,
             ),
           ),
         ],
+      ),
+    );
+    if (onTap == null) return content;
+    final radius = BorderRadius.circular(12);
+    return Semantics(
+      button: true,
+      hint: 'View rejected orders',
+      child: Material(
+        color: colors.surfaceContainerLow,
+        borderRadius: radius,
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: content,
+          ),
+        ),
       ),
     );
   }

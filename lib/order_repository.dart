@@ -78,7 +78,12 @@ class OrderRepository implements OrderBackend {
     final state = await load();
     final index = state.orders.indexWhere((order) => order.id == id);
     if (index == -1) throw StateError('Order not found.');
-    final updated = change(state.orders[index]);
+    final current = state.orders[index];
+    var updated = change(current);
+    if (current.status == OrderStatus.pending &&
+        updated.status == OrderStatus.rejected) {
+      updated = updated.copyWith(rejectedAt: DateTime.now());
+    }
     state.orders[index] = updated;
     await _save(orders: state.orders, rates: state.rates);
     return updated;

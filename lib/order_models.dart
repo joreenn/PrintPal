@@ -196,6 +196,7 @@ class PrintOrder {
     this.revisionReason,
     this.revisionApproved = false,
     this.rejectionReason,
+    this.rejectedAt,
     this.paid = false,
     this.deleting = false,
   });
@@ -213,6 +214,10 @@ class PrintOrder {
     revisionReason: json['revisionReason'] as String?,
     revisionApproved: json['revisionApproved'] as bool,
     rejectionReason: json['rejectionReason'] as String?,
+    rejectedAt: switch (json['rejectedAt']) {
+      final String value => DateTime.tryParse(value)?.toLocal(),
+      _ => null,
+    },
     paid: json['paid'] as bool,
     deleting: json['deleting'] as bool? ?? false,
   );
@@ -227,6 +232,7 @@ class PrintOrder {
   final String? revisionReason;
   final bool revisionApproved;
   final String? rejectionReason;
+  final DateTime? rejectedAt;
   final bool paid;
   final bool deleting;
 
@@ -241,6 +247,7 @@ class PrintOrder {
     String? revisionReason,
     bool? revisionApproved,
     String? rejectionReason,
+    DateTime? rejectedAt,
     bool? paid,
     bool? deleting,
   }) => PrintOrder(
@@ -254,6 +261,7 @@ class PrintOrder {
     revisionReason: revisionReason ?? this.revisionReason,
     revisionApproved: revisionApproved ?? this.revisionApproved,
     rejectionReason: rejectionReason ?? this.rejectionReason,
+    rejectedAt: rejectedAt ?? this.rejectedAt,
     paid: paid ?? this.paid,
     deleting: deleting ?? this.deleting,
   );
@@ -269,6 +277,8 @@ class PrintOrder {
     'revisionReason': revisionReason,
     'revisionApproved': revisionApproved,
     'rejectionReason': rejectionReason,
+    if (rejectedAt case final value?)
+      'rejectedAt': value.toUtc().toIso8601String(),
     'paid': paid,
     'deleting': deleting,
   };

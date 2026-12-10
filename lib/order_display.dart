@@ -128,10 +128,17 @@ class OrderRejectionFeedback extends StatelessWidget {
   }
 }
 
-String formatOrderDateTime(BuildContext context, DateTime value) {
+String formatOrderDateTime(
+  BuildContext context,
+  DateTime value, {
+  bool includeYear = false,
+}) {
   final local = value.toLocal();
   final labels = MaterialLocalizations.of(context);
-  return '${labels.formatMediumDate(local)} · '
+  final date = includeYear
+      ? labels.formatShortDate(local)
+      : labels.formatMediumDate(local);
+  return '$date · '
       '${labels.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
 }
 
