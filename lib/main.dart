@@ -9,6 +9,7 @@ import 'customer_order.dart';
 import 'firebase_session.dart';
 import 'firebase_setup.dart';
 import 'order_details.dart';
+import 'order_display.dart';
 import 'order_models.dart';
 import 'order_repository.dart';
 import 'order_store.dart';
@@ -355,8 +356,13 @@ class _HomeState extends State<_Home> {
   bool get _isStaff => widget.staffRole ?? _tab != _HomeTab.customer;
   _QueueFilter _filter = _QueueFilter.active;
 
-  void _newOrder() {
+  Future<void> _newOrder({PrintOrder? previousOrder}) async {
+    if (widget.isGuest && widget.store.orders.isNotEmpty) {
+      final replace = await _confirmGuestReplacement();
+      if (!mounted || !replace) return;
+    }
     final navigator = Navigator.of(context);
+    final home = ModalRoute.of(context);
     final rates = widget.store.rates;
     navigator.push<void>(
       MaterialPageRoute(
@@ -365,13 +371,18 @@ class _HomeState extends State<_Home> {
           pdfLimit: cloudinaryServiceUri == null
               ? maxPdfBytes
               : cloudinaryPdfLimit,
+          previousOrder: previousOrder,
+          readOriginalPdf: previousOrder == null || widget.isGuest
+              ? null
+              : () => widget.store.readPdf(previousOrder.id),
           onSubmit: (draft, bytes) => widget.store.place(
             draft,
             bytes,
             displayedRate: rates[draft.paperSize],
           ),
-          onPlaced: (id) => navigator.pushReplacement<void, void>(
+          onPlaced: (id) => navigator.pushAndRemoveUntil<void>(
             _detailsRoute(id, isStaff: false),
+            (route) => route == home,
           ),
         ),
       ),
@@ -384,8 +395,11 @@ class _HomeState extends State<_Home> {
           store: widget.store,
           orderId: id,
           isStaff: isStaff,
+          onReorder: isStaff ? null : _reorder,
         ),
       );
+
+  Future<void> _reorder(PrintOrder order) => _newOrder(previousOrder: order);
 
   void _openRates() => Navigator.of(context).push<void>(
     MaterialPageRoute(builder: (_) => RatesScreen(store: widget.store)),
@@ -480,6 +494,9 @@ class _HomeState extends State<_Home> {
                         onTap: () => Navigator.of(
                           context,
                         ).push<void>(_detailsRoute(item.id, isStaff: _isStaff)),
+                        onReorder: !_isStaff && item.canReorder
+                            ? () => _reorder(item)
+                            : null,
                       );
                     },
                   ),
@@ -551,22 +568,31 @@ class _HomeState extends State<_Home> {
         const SizedBox(height: 16),
         if (order == null)
           _NewOrderAction(onPressed: _newOrder)
-        else if (order.status == OrderStatus.completed ||
-            order.status == OrderStatus.rejected) ...[
-          _NewOrderAction(onPressed: _confirmGuestReplacement),
+        else if (order.status == OrderStatus.completed) ...[
+          _NewOrderAction(onPressed: _newOrder),
           const SizedBox(height: 16),
+        ] else if (order.canReorder) ...[
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: _newOrder,
+              icon: const Icon(Icons.add),
+              label: const Text('New print order'),
+            ),
+          ),
+          const SizedBox(height: 8),
         ],
       ],
     );
   }
 
-  Future<void> _confirmGuestReplacement() async {
+  Future<bool> _confirmGuestReplacement() async {
     final replace = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Start a new order?'),
         content: const Text(
-          'Once you place a new order, it replaces the one you can track here.',
+          'After you submit, your new order will replace the one you track here.',
         ),
         actions: [
           TextButton(
@@ -575,12 +601,12 @@ class _HomeState extends State<_Home> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('New order'),
+            child: const Text('Continue'),
           ),
         ],
       ),
     );
-    if (mounted && replace == true) _newOrder();
+    return replace == true;
   }
 
   Widget _buildShopHeader(BuildContext context, List<PrintOrder> orders) {
@@ -744,116 +770,140 @@ class _OrderTile extends StatelessWidget {
     required this.order,
     required this.isStaff,
     required this.onTap,
+    this.onReorder,
   });
 
   final PrintOrder order;
   final bool isStaff;
   final VoidCallback onTap;
+  final VoidCallback? onReorder;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final needsApproval =
-        order.awaitsApproval && order.status != OrderStatus.rejected;
+    final rejected = order.status == OrderStatus.rejected;
+    final needsApproval = order.awaitsApproval && !rejected;
     final displayedTotal = needsApproval ? order.quote.total : order.total;
-    final (background, foreground) = switch (order.status) {
-      _ when order.deleting => (_canvas, colors.onSurfaceVariant),
-      OrderStatus.pending => (
-        colors.tertiaryContainer,
-        colors.onTertiaryContainer,
-      ),
-      OrderStatus.completed => (
-        colors.secondaryContainer,
-        colors.onSecondaryContainer,
-      ),
-      OrderStatus.rejected => (colors.errorContainer, colors.onErrorContainer),
-      _ => (colors.primaryContainer, colors.onPrimaryContainer),
-    };
+    final confirmedPickup = order.confirmedPickup;
+    final pickup = confirmedPickup ?? order.draft.preferredPickup;
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const _IconTile(icon: Icons.picture_as_pdf_outlined),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      order.draft.fileName,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 3,
-                      children: [
-                        Text(
-                          order.id,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        if (isStaff)
-                          Text(
-                            order.draft.customerName,
-                            style: theme.textTheme.bodySmall,
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _StatusLabel(
-                          order.deleting
-                              ? 'Deletion pending'
-                              : order.status.label,
-                          background,
-                          foreground,
-                        ),
-                        if (needsApproval)
-                          _StatusLabel(
-                            'Price approval needed',
-                            const Color(0xFFFFE9BD),
-                            const Color(0xFF684609),
-                          ),
-                        if (order.status != OrderStatus.rejected)
-                          Text(
-                            '₱$displayedTotal',
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              fontWeight: FontWeight.w700,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                children: [
+                  Row(
+                    spacing: 12,
+                    children: [
+                      const _IconTile(icon: Icons.picture_as_pdf_outlined),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 4,
+                          children: [
+                            Text(
+                              order.draft.fileName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium,
                             ),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 3,
+                              children: [
+                                Text(
+                                  order.id,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                                if (isStaff)
+                                  Text(
+                                    order.draft.customerName,
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      ExcludeSemantics(
+                        child: Icon(
+                          Icons.chevron_right,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      OrderStatusBadge(order: order),
+                      if (needsApproval)
+                        const _StatusLabel(
+                          'Price approval needed',
+                          Color(0xFFFFE9BD),
+                          Color(0xFF684609),
+                        ),
+                      if (!rejected)
+                        Text(
+                          '₱$displayedTotal',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
+                        ),
+                    ],
+                  ),
+                  if (!isStaff && rejected)
+                    OrderRejectionFeedback(
+                      reason: order.rejectionReason,
+                      maxLines: 3,
+                    ),
+                  if (!rejected && order.status != OrderStatus.completed)
+                    Row(
+                      spacing: 8,
+                      children: [
+                        ExcludeSemantics(
+                          child: Icon(
+                            Icons.event_outlined,
+                            size: 18,
+                            color: colors.primary,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            '${confirmedPickup == null ? 'Requested pickup' : 'Pickup'} · '
+                            '${formatOrderDateTime(context, pickup)}',
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                        ),
                       ],
                     ),
-                  ],
-                ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Icon(
-                  Icons.chevron_right,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          if (onReorder != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: FilledButton.tonalIcon(
+                onPressed: onReorder,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Fix and reorder'),
+              ),
+            ),
+        ],
       ),
     );
   }

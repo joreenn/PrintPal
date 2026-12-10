@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:pdfx/pdfx.dart';
 
+import 'order_display.dart';
 import 'order_models.dart';
 import 'order_store.dart' show OrderActionException;
 
@@ -16,12 +17,16 @@ class NewPrintOrderScreen extends StatefulWidget {
     required this.onSubmit,
     required this.onPlaced,
     this.pdfLimit = maxPdfBytes,
+    this.previousOrder,
+    this.readOriginalPdf,
   });
 
   final RateTable rates;
   final int pdfLimit;
   final Future<String> Function(OrderDraft, Uint8List) onSubmit;
   final void Function(String) onPlaced;
+  final PrintOrder? previousOrder;
+  final Future<Uint8List> Function()? readOriginalPdf;
 
   @override
   State<NewPrintOrderScreen> createState() => _NewPrintOrderScreenState();
@@ -46,6 +51,28 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
   bool _doubleSided = false;
   DateTime? _preferredPickup;
 
+  bool get _isReorder => widget.previousOrder != null;
+  int get _pdfLimitMb => (widget.pdfLimit / 1000000).floor();
+
+  @override
+  void initState() {
+    super.initState();
+    final draft = widget.previousOrder?.draft;
+    if (draft == null) return;
+    _paperSize = draft.paperSize;
+    _mode = draft.mode;
+    _doubleSided = draft.doubleSided;
+    _customPages = draft.pages.length != draft.pageCount;
+    if (_customPages) _pages.text = formatPageRanges(draft.pages);
+    if (draft.mode == PrintMode.mixed) {
+      _colorPages.text = formatPageRanges(draft.colorPages);
+    }
+    _copies.text = draft.copies.toString();
+    _instructions.text = draft.instructions;
+    _name.text = draft.customerName;
+    _phone.text = draft.phone;
+  }
+
   @override
   void dispose() {
     _pages.dispose();
@@ -57,53 +84,29 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
     super.dispose();
   }
 
-  Future<void> _choosePdf() async {
-    setState(() {
-      _selectingFile = true;
-      _fileError = null;
-    });
+  Future<void> _choosePdf() => _loadPdf(
+    _pickPdf,
+    failureMessage: _pdf == null
+        ? 'Choose a readable PDF that opens without a password.'
+        : 'Could not open that PDF. Your previous PDF is still selected.',
+  );
+
+  Future<({String name, Uint8List bytes})?> _pickPdf() async {
     try {
       final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf'],
       );
-      if (result == null || !mounted) return;
+      if (result == null || !mounted) return null;
       final picked = result.files.single;
-      if (picked.size > widget.pdfLimit) {
-        final megabytes = (widget.pdfLimit / 1000000).floor();
-        throw FormatException('Choose a PDF that is $megabytes MB or smaller.');
-      }
+      _checkPdfSize(picked.size);
       final path = picked.path;
       if (path == null || !picked.name.toLowerCase().endsWith('.pdf')) {
         throw const FormatException(
           'Choose a readable PDF that opens without a password.',
         );
       }
-      final document = await PdfDocument.openFile(path);
-      final count = document.pagesCount;
-      await document.close();
-      final bytes = await File(path).readAsBytes();
-      if (count < 1 || bytes.isEmpty) {
-        throw const FormatException('This PDF has no printable pages.');
-      }
-      if (!mounted) return;
-      setState(() {
-        _pdf = bytes;
-        _fileName = picked.name;
-        _pageCount = count;
-        _customPages = false;
-        _pages.clear();
-        _colorPages.clear();
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _fileError = error is FormatException
-            ? error.message
-            : _pdf == null
-            ? 'Choose a readable PDF that opens without a password.'
-            : 'Could not open that PDF. Your previous PDF is still selected.';
-      });
+      return (name: picked.name, bytes: await File(path).readAsBytes());
     } finally {
       if (Platform.isAndroid) {
         try {
@@ -112,6 +115,67 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
           debugPrint('PrintPal could not clear the file picker cache.');
         }
       }
+    }
+  }
+
+  void _checkPdfSize(int bytes) {
+    if (bytes > widget.pdfLimit) {
+      throw FormatException('Choose a PDF that is $_pdfLimitMb MB or smaller.');
+    }
+  }
+
+  Future<void> _useOriginalPdf(
+    PrintOrder order,
+    Future<Uint8List> Function() read,
+  ) => _loadPdf(
+    () async => (name: order.draft.fileName, bytes: await read()),
+    failureMessage:
+        'Could not open the original PDF. Choose a PDF from your device.',
+  );
+
+  Future<void> _loadPdf(
+    Future<({String name, Uint8List bytes})?> Function() load, {
+    required String failureMessage,
+  }) async {
+    if (_selectingFile) return;
+    setState(() {
+      _selectingFile = true;
+      _fileError = null;
+    });
+    try {
+      final file = await load();
+      if (!mounted || file == null) return;
+      _checkPdfSize(file.bytes.lengthInBytes);
+      if (file.bytes.isEmpty) {
+        throw const FormatException('This PDF has no printable pages.');
+      }
+      final document = await PdfDocument.openData(file.bytes);
+      final int pageCount;
+      try {
+        pageCount = document.pagesCount;
+      } finally {
+        await document.close();
+      }
+      if (pageCount < 1) {
+        throw const FormatException('This PDF has no printable pages.');
+      }
+      if (!mounted) return;
+      setState(() {
+        _pdf = file.bytes;
+        _fileName = file.name;
+        _pageCount = pageCount;
+        if (!_isReorder) {
+          _customPages = false;
+          _pages.clear();
+          _colorPages.clear();
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _fileError = error is FormatException ? error.message : failureMessage;
+      });
+    } finally {
       if (mounted) setState(() => _selectingFile = false);
     }
   }
@@ -258,9 +322,14 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
     final quote = _estimate();
     final copies = int.tryParse(_copies.text);
     final rate = widget.rates[_paperSize];
+    final previous = widget.previousOrder;
+    final readOriginal = widget.readOriginalPdf;
+    final pageValidation = _isReorder && _pdf != null
+        ? AutovalidateMode.always
+        : AutovalidateMode.onUserInteraction;
 
     return _OrderScaffold(
-      title: 'New print order',
+      title: _isReorder ? 'Fix and reorder' : 'New print order',
       summaryLabel: 'Estimated total',
       summaryAmount: quote?.total,
       action: FilledButton.icon(
@@ -275,6 +344,8 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 24,
           children: [
+            if (previous != null)
+              OrderRejectionFeedback(reason: previous.rejectionReason),
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 8,
@@ -282,10 +353,18 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                 _PdfSelection(
                   fileName: _fileName,
                   pageCount: _pageCount,
-                  maxMegabytes: (widget.pdfLimit / 1000000).floor(),
+                  maxMegabytes: _pdfLimitMb,
                   selecting: _selectingFile,
                   onChoose: _choosePdf,
                 ),
+                if (previous != null && readOriginal != null && _pdf == null)
+                  OutlinedButton.icon(
+                    onPressed: _selectingFile
+                        ? null
+                        : () => _useOriginalPdf(previous, readOriginal),
+                    icon: const Icon(Icons.history),
+                    label: const Text('Use original PDF'),
+                  ),
                 if (_fileError case final error?) _FormError(message: error),
               ],
             ),
@@ -339,7 +418,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                 if (_customPages)
                   TextFormField(
                     controller: _pages,
-                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    autovalidateMode: pageValidation,
                     validator: _validatePages,
                     onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(
@@ -350,7 +429,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                 if (_mode == PrintMode.mixed && _pdf != null)
                   TextFormField(
                     controller: _colorPages,
-                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    autovalidateMode: pageValidation,
                     validator: _validateColorPages,
                     onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(

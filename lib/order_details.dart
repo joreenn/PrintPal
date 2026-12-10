@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 
+import 'order_display.dart';
 import 'order_models.dart';
 import 'order_store.dart';
 
@@ -15,11 +16,13 @@ class OrderDetailsScreen extends StatefulWidget {
     required this.store,
     required this.orderId,
     required this.isStaff,
+    this.onReorder,
   });
 
   final OrderStore store;
   final String orderId;
   final bool isStaff;
+  final ValueChanged<PrintOrder>? onReorder;
 
   @override
   State<OrderDetailsScreen> createState() => _OrderDetailsScreenState();
@@ -120,14 +123,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
-  Future<void> _reject(PrintOrder order) async {
-    final reason = await showDialog<String>(
-      context: context,
-      builder: (_) => const _RejectDialog(),
-    );
-    if (!mounted || reason == null) return;
-    await _run(() => widget.store.reject(order.id, reason));
-  }
+  Future<void> _reject(PrintOrder order) => showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _RejectDialog(
+      onReject: (reason) => widget.store.reject(order.id, reason),
+    ),
+  );
 
   Future<void> _delete(PrintOrder order) async {
     final confirmed = await showDialog<bool>(
@@ -194,6 +196,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             open: _busy ? null : () => _openPdf(order),
             save: _busy ? null : () => _savePdf(order),
           );
+          final rejected = order.status == OrderStatus.rejected;
+          final reorder = widget.onReorder;
           return SafeArea(
             top: false,
             child: Center(
@@ -202,15 +206,29 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                   children: [
-                    _OrderHeader(order: order),
+                    _OrderHeader(order: order, isStaff: widget.isStaff),
+                    if (rejected) ...[
+                      const SizedBox(height: 16),
+                      OrderRejectionFeedback(reason: order.rejectionReason),
+                      if (!widget.isStaff &&
+                          order.canReorder &&
+                          reorder != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: FilledButton.icon(
+                            onPressed: () => reorder(order),
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Fix and reorder'),
+                          ),
+                        ),
+                    ],
                     if (_busy) ...[
                       const SizedBox(height: 12),
                       const LinearProgressIndicator(
                         semanticsLabel: 'Updating order',
                       ),
                     ],
-                    if (order.revisedTotal != null &&
-                        order.status != OrderStatus.rejected) ...[
+                    if (order.revisedTotal != null && !rejected) ...[
                       const SizedBox(height: 16),
                       _RevisionCard(
                         order: order,
@@ -228,12 +246,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     if (widget.isStaff &&
                         !order.deleting &&
                         order.status != OrderStatus.completed &&
-                        order.status != OrderStatus.rejected) ...[
+                        !rejected) ...[
                       const SizedBox(height: 16),
                       _staffActions(order),
                     ],
-                    if (!widget.isStaff &&
-                        order.status != OrderStatus.rejected) ...[
+                    if (!rejected && !order.deleting) ...[
                       const SizedBox(height: 16),
                       _ProgressCard(order: order),
                     ],
@@ -243,31 +260,33 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ],
                     const SizedBox(height: 24),
                     _Section(
-                      title: 'Pickup and payment',
+                      title: rejected
+                          ? 'Contact and request'
+                          : 'Contact and payment',
                       children: [
                         _Detail(
                           label: 'Customer',
                           value: order.draft.customerName,
                         ),
                         _Detail(label: 'Phone', value: order.draft.phone),
-                        _Detail(
-                          label: 'Preferred pickup',
-                          value: _dateTime(
-                            context,
-                            order.draft.preferredPickup,
-                          ),
-                        ),
-                        if (order.confirmedPickup case final confirmed?)
+                        if (rejected ||
+                            (order.confirmedPickup != null &&
+                                order.confirmedPickup !=
+                                    order.draft.preferredPickup))
                           _Detail(
-                            label: 'Confirmed pickup',
-                            value: _dateTime(context, confirmed),
+                            label: 'Requested pickup',
+                            value: formatOrderDateTime(
+                              context,
+                              order.draft.preferredPickup,
+                            ),
                           ),
-                        _Detail(
-                          label: 'Payment',
-                          value: order.paid
-                              ? 'Paid at pickup'
-                              : 'Pay at pickup',
-                        ),
+                        if (!rejected)
+                          _Detail(
+                            label: 'Payment',
+                            value: order.paid
+                                ? 'Paid at pickup'
+                                : 'Pay at pickup',
+                          ),
                       ],
                     ),
                     if (!widget.isStaff) ...[
@@ -276,11 +295,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ],
                     const SizedBox(height: 24),
                     _PriceCard(order: order),
-                    if (widget.isStaff &&
-                        order.status != OrderStatus.rejected) ...[
-                      const SizedBox(height: 16),
-                      _ProgressCard(order: order),
-                    ],
                     if (widget.isStaff &&
                         (order.status == OrderStatus.completed ||
                             order.status == OrderStatus.rejected)) ...[
@@ -359,15 +373,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (order.status == OrderStatus.readyForPickup)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _Detail(
-              label: 'Payment to collect',
-              value: _pesos(order.total),
-              emphasized: true,
-            ),
-          ),
         ?primaryAction,
         if (canRevise) ...[
           const SizedBox(height: 8),
@@ -567,53 +572,27 @@ class _RatesScreenState extends State<RatesScreen> {
 }
 
 class _OrderHeader extends StatelessWidget {
-  const _OrderHeader({required this.order});
+  const _OrderHeader({required this.order, required this.isStaff});
 
   final PrintOrder order;
+  final bool isStaff;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final (
-      statusIcon,
-      statusBackground,
-      statusForeground,
-    ) = switch (order.status) {
-      OrderStatus.pending => (
-        Icons.schedule,
-        colors.tertiaryContainer,
-        colors.onTertiaryContainer,
-      ),
-      OrderStatus.accepted => (
-        Icons.event_available_outlined,
-        colors.primaryContainer,
-        colors.onPrimaryContainer,
-      ),
-      OrderStatus.printing => (
-        Icons.print_outlined,
-        colors.primaryContainer,
-        colors.onPrimaryContainer,
-      ),
-      OrderStatus.readyForPickup => (
-        Icons.inventory_2_outlined,
-        colors.primaryContainer,
-        colors.onPrimaryContainer,
-      ),
-      OrderStatus.completed => (
-        Icons.check_circle_outline,
-        colors.secondaryContainer,
-        colors.onSecondaryContainer,
-      ),
-      OrderStatus.rejected => (
-        Icons.cancel_outlined,
-        colors.errorContainer,
-        colors.onErrorContainer,
-      ),
+    final rejected = order.status == OrderStatus.rejected;
+    final confirmedPickup = order.confirmedPickup;
+    final priceLabel = switch (order.status) {
+      _ when order.paid => 'Paid',
+      _ when order.awaitsApproval => 'Estimate',
+      OrderStatus.pending => 'Estimate',
+      OrderStatus.readyForPickup when isStaff => 'To collect',
+      _ => 'Total',
     };
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.surface,
+        color: rejected ? colors.surface : colors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: colors.outlineVariant),
       ),
@@ -621,99 +600,79 @@ class _OrderHeader extends StatelessWidget {
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
           children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: statusBackground,
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(statusIcon, size: 16, color: statusForeground),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          order.status.label,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: statusForeground,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
+            OrderStatusBadge(order: order, announceChanges: true),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    order.id,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
                     ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                spacing: 24,
-                runSpacing: 16,
-                children: [
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          order.id,
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Placed ${_dateTime(context, order.createdAt)}',
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                    ],
                   ),
-                  if (order.status != OrderStatus.rejected)
+                ),
+                Text(
+                  'Placed ${formatOrderDateTime(context, order.createdAt)}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            if (!rejected) ...[
+              const Divider(height: 1),
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 16,
+                  runSpacing: 12,
+                  children: [
                     Column(
-                      mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
                       children: [
                         Text(
-                          order.paid
-                              ? 'Paid'
-                              : order.status == OrderStatus.pending ||
-                                    order.awaitsApproval
-                              ? 'Estimate'
-                              : 'Total',
+                          confirmedPickup == null
+                              ? 'Requested pickup'
+                              : 'Confirmed pickup',
                           style: theme.textTheme.labelLarge,
                         ),
+                        Text(
+                          formatOrderDateTime(
+                            context,
+                            confirmedPickup ?? order.draft.preferredPickup,
+                          ),
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        Text(priceLabel, style: theme.textTheme.labelLarge),
                         Text(
                           _pesos(
                             order.awaitsApproval
                                 ? order.quote.total
                                 : order.total,
                           ),
-                          style: theme.textTheme.headlineSmall?.copyWith(
+                          style: theme.textTheme.titleLarge?.copyWith(
                             color: colors.primary,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                       ],
                     ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            if (order.rejectionReason case final reason?) ...[
-              const SizedBox(height: 16),
-              _Detail(label: 'Reason for rejection', value: reason),
             ],
           ],
         ),
@@ -829,10 +788,15 @@ class _DocumentCard extends StatelessWidget {
           label: 'Pages to print',
           value: draft.pages.length == draft.pageCount
               ? 'All (${draft.pageCount})'
-              : _pageRanges(draft.pages),
+              : formatPageRanges(draft.pages),
         ),
         if (draft.mode == PrintMode.mixed)
-          _Detail(label: 'Color pages', value: _pageRanges(draft.colorPages)),
+          _Detail(
+            label: 'Color pages',
+            value: draft.colorPages.isEmpty
+                ? 'None'
+                : formatPageRanges(draft.colorPages),
+          ),
         _Detail(label: 'Copies', value: draft.copies.toString()),
         _Detail(
           label: 'Sides',
@@ -914,6 +878,31 @@ class _ProgressCard extends StatelessWidget {
         key: PageStorageKey('order-progress-${order.id}'),
         leading: const Icon(Icons.route_outlined),
         title: Text('Order progress', style: theme.textTheme.titleMedium),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Semantics(
+            label: 'Step ${current + 1} of ${_milestones.length}',
+            child: ExcludeSemantics(
+              child: Row(
+                spacing: 4,
+                children: [
+                  for (final (index, _) in _milestones.indexed)
+                    Expanded(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: index <= current
+                              ? colors.primary
+                              : colors.outlineVariant,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const SizedBox(height: 4),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
         shape: shape,
         collapsedShape: shape,
         tilePadding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1135,7 +1124,7 @@ class _PickupDialogState extends State<_PickupDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            _dateTime(context, _pickup),
+            formatOrderDateTime(context, _pickup),
             style: Theme.of(context).textTheme.titleMedium,
           ),
           if (!canAccept) ...[
@@ -1241,8 +1230,31 @@ class _RevisionDialogState extends State<_RevisionDialog> {
   }
 }
 
+enum _RejectionReason {
+  unreadablePdf(
+    'Unreadable PDF',
+    'The shop could not open your PDF. Export a readable copy and upload it again.',
+  ),
+  paperUnavailable(
+    'Paper size unavailable',
+    'The requested paper size is unavailable. Choose a different paper size and reorder.',
+  ),
+  pickupUnavailable(
+    'Pickup time unavailable',
+    'The shop cannot meet the requested pickup time. Choose a different pickup time and reorder.',
+  ),
+  other('Other');
+
+  const _RejectionReason(this.label, [this.feedback]);
+
+  final String label;
+  final String? feedback;
+}
+
 class _RejectDialog extends StatefulWidget {
-  const _RejectDialog();
+  const _RejectDialog({required this.onReject});
+
+  final Future<void> Function(String reason) onReject;
 
   @override
   State<_RejectDialog> createState() => _RejectDialogState();
@@ -1250,41 +1262,115 @@ class _RejectDialog extends StatefulWidget {
 
 class _RejectDialogState extends State<_RejectDialog> {
   final _formKey = GlobalKey<FormState>();
-  String _reason = '';
+  final _details = TextEditingController();
+  _RejectionReason? _reason;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _details.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving || !_formKey.currentState!.validate()) return;
+    final details = _details.text.trim();
+    final feedback = [
+      _reason!.feedback,
+      if (details.isNotEmpty) details,
+    ].nonNulls.join('\n\n');
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onReject(feedback);
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = error is OrderActionException
+            ? error.message
+            : 'Could not reject the order. Try again.';
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true,
-      title: const Text('Reject this order?'),
-      content: Form(
-        key: _formKey,
-        child: TextFormField(
-          decoration: const InputDecoration(labelText: 'Reason for rejection'),
-          maxLines: 3,
-          validator: _validateReason,
-          onSaved: (value) => _reason = value!.trim(),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-            foregroundColor: Theme.of(context).colorScheme.onError,
+    final colors = Theme.of(context).colorScheme;
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        scrollable: true,
+        title: const Text('Reject this order?'),
+        content: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 12,
+            children: [
+              DropdownButtonFormField<_RejectionReason>(
+                initialValue: _reason,
+                isExpanded: true,
+                itemHeight: null,
+                decoration: const InputDecoration(labelText: 'Reason'),
+                items: [
+                  for (final reason in _RejectionReason.values)
+                    DropdownMenuItem(value: reason, child: Text(reason.label)),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _reason = value),
+                validator: (value) =>
+                    value == null ? 'Choose a rejection reason.' : null,
+              ),
+              if (_reason case final reason?) ...[
+                if (reason.feedback case final feedback?) Text(feedback),
+                TextFormField(
+                  controller: _details,
+                  enabled: !_saving,
+                  minLines: 2,
+                  maxLines: 4,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    labelText: reason == _RejectionReason.other
+                        ? 'Message to customer'
+                        : 'Details (optional)',
+                    alignLabelWithHint: true,
+                  ),
+                  validator: reason == _RejectionReason.other
+                      ? _validateReason
+                      : null,
+                ),
+              ],
+              if (_error case final error?)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(error, style: TextStyle(color: colors.error)),
+                ),
+            ],
           ),
-          onPressed: () {
-            final form = _formKey.currentState!;
-            if (!form.validate()) return;
-            form.save();
-            Navigator.pop(context, _reason);
-          },
-          child: const Text('Reject order'),
         ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.error,
+              foregroundColor: colors.onError,
+            ),
+            onPressed: _saving ? null : _submit,
+            child: Text(_saving ? 'Rejecting…' : 'Reject order'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1438,27 +1524,3 @@ String? _validateReason(String? text) {
 }
 
 String _pesos(int amount) => '₱$amount';
-
-String _dateTime(BuildContext context, DateTime value) {
-  final time = value.toLocal();
-  final localizations = MaterialLocalizations.of(context);
-  return '${localizations.formatMediumDate(time)} · '
-      '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
-}
-
-String _pageRanges(List<int> pages) {
-  if (pages.isEmpty) return 'None';
-  final ranges = <String>[];
-  var first = pages.first;
-  var last = first;
-  for (final page in pages.skip(1)) {
-    if (page == last + 1) {
-      last = page;
-    } else {
-      ranges.add(first == last ? '$first' : '$first–$last');
-      first = last = page;
-    }
-  }
-  ranges.add(first == last ? '$first' : '$first–$last');
-  return ranges.join(', ');
-}

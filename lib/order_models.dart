@@ -232,6 +232,7 @@ class PrintOrder {
 
   int get total => revisedTotal ?? quote.total;
   bool get awaitsApproval => revisedTotal != null && !revisionApproved;
+  bool get canReorder => status == OrderStatus.rejected && !deleting;
 
   PrintOrder copyWith({
     OrderStatus? status,
