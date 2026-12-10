@@ -15,6 +15,7 @@ import 'order_repository.dart';
 import 'order_store.dart';
 import 'print_pal_logo.dart';
 import 'shop_analytics.dart';
+import 'shop_queue.dart';
 
 const _ink = Color(0xFF142923);
 const _teal = Color(0xFF0B5C49);
@@ -300,27 +301,6 @@ class _StartScreenState extends State<_StartScreen> {
   }
 }
 
-enum _QueueFilter {
-  active('Active', Icons.print_outlined),
-  ready('Ready', Icons.inventory_2_outlined),
-  history('History', Icons.history);
-
-  const _QueueFilter(this.label, this.icon);
-  final String label;
-  final IconData icon;
-
-  bool includes(PrintOrder item) => switch (this) {
-    active =>
-      item.status == OrderStatus.pending ||
-          item.status == OrderStatus.accepted ||
-          item.status == OrderStatus.printing,
-    ready => item.status == OrderStatus.readyForPickup,
-    history =>
-      item.status == OrderStatus.completed ||
-          item.status == OrderStatus.rejected,
-  };
-}
-
 enum _HomeTab {
   customer('My orders', Icons.receipt_long_outlined, Icons.receipt_long),
   shop('Shop queue', Icons.storefront_outlined, Icons.storefront),
@@ -354,7 +334,15 @@ class _HomeState extends State<_Home> {
       _selection ??
       (widget.staffRole == true ? _HomeTab.shop : _HomeTab.customer);
   bool get _isStaff => widget.staffRole ?? _tab != _HomeTab.customer;
-  _QueueFilter _filter = _QueueFilter.active;
+  ShopQueueFilter _filter = ShopQueueFilter.active;
+  final _orderSearch = TextEditingController();
+  bool get _searching => _orderSearch.text.trim().isNotEmpty;
+
+  @override
+  void dispose() {
+    _orderSearch.dispose();
+    super.dispose();
+  }
 
   Future<void> _newOrder({PrintOrder? previousOrder}) async {
     if (widget.isGuest && widget.store.orders.isNotEmpty) {
@@ -426,9 +414,16 @@ class _HomeState extends State<_Home> {
         false => const <_HomeTab>[],
         null => _HomeTab.values,
       };
-      final visible = _isStaff
-          ? orders.where(_filter.includes).toList()
-          : orders.where((item) => !item.deleting).toList();
+      final now = DateTime.now();
+      final visible = switch (_tab) {
+        _HomeTab.shop => _filter.visibleOrders(
+          orders,
+          query: _orderSearch.text,
+          now: now,
+        ),
+        _HomeTab.customer => orders.where((item) => !item.deleting).toList(),
+        _HomeTab.analytics => const <PrintOrder>[],
+      };
       final guestOrder = widget.isGuest ? visible.firstOrNull : null;
       final syncNotice = store.syncFailed ? _buildSyncNotice() : null;
       return Scaffold(
@@ -474,6 +469,8 @@ class _HomeState extends State<_Home> {
                           : 'customer',
                     ),
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
                     itemCount: widget.isGuest
                         ? (guestOrder == null ? 1 : 2)
                         : (visible.isEmpty ? 2 : visible.length + 1),
@@ -482,6 +479,7 @@ class _HomeState extends State<_Home> {
                         return _buildIntro(
                           context,
                           orders,
+                          now,
                           guestOrder,
                           syncNotice,
                         );
@@ -509,6 +507,7 @@ class _HomeState extends State<_Home> {
   Widget _buildIntro(
     BuildContext context,
     List<PrintOrder> orders,
+    DateTime now,
     PrintOrder? guestOrder,
     Widget? syncNotice,
   ) {
@@ -519,7 +518,7 @@ class _HomeState extends State<_Home> {
         if (widget.isGuest)
           _buildGuestHeader(context, guestOrder)
         else if (_isStaff)
-          _buildShopHeader(context, orders)
+          _buildShopHeader(context, orders, now)
         else ...[
           Semantics(
             header: true,
@@ -609,7 +608,11 @@ class _HomeState extends State<_Home> {
     return replace == true;
   }
 
-  Widget _buildShopHeader(BuildContext context, List<PrintOrder> orders) {
+  Widget _buildShopHeader(
+    BuildContext context,
+    List<PrintOrder> orders,
+    DateTime now,
+  ) {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 14),
@@ -636,23 +639,52 @@ class _HomeState extends State<_Home> {
             ],
           ),
           const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final filter in _QueueFilter.values)
-                ChoiceChip(
-                  avatar: Icon(filter.icon, size: 16),
-                  showCheckmark: false,
-                  side: BorderSide(color: _filter == filter ? _teal : _line),
-                  label: Text(
-                    '${filter.label} (${orders.where(filter.includes).length})',
-                  ),
-                  selected: _filter == filter,
-                  onSelected: (_) => setState(() => _filter = filter),
-                ),
-            ],
+          Semantics(
+            container: true,
+            child: TextField(
+              controller: _orderSearch,
+              textInputAction: TextInputAction.search,
+              textCapitalization: TextCapitalization.characters,
+              autocorrect: false,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => FocusScope.of(context).unfocus(),
+              decoration: InputDecoration(
+                labelText: 'Search order number',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _searching
+                    ? IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: () => setState(_orderSearch.clear),
+                        icon: const Icon(Icons.clear),
+                      )
+                    : null,
+              ),
+            ),
           ),
+          const SizedBox(height: 12),
+          if (_searching)
+            Semantics(
+              header: true,
+              child: Text('Search results', style: theme.textTheme.titleMedium),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final filter in ShopQueueFilter.values)
+                  ChoiceChip(
+                    avatar: Icon(filter.icon, size: 16),
+                    showCheckmark: false,
+                    side: BorderSide(color: _filter == filter ? _teal : _line),
+                    label: Text(
+                      '${filter.label} (${orders.where((order) => filter.includes(order, now)).length})',
+                    ),
+                    selected: _filter == filter,
+                    onSelected: (_) => setState(() => _filter = filter),
+                  ),
+              ],
+            ),
         ],
       ),
     );
@@ -662,11 +694,9 @@ class _HomeState extends State<_Home> {
     final theme = Theme.of(context);
     final title = !_isStaff
         ? 'No orders yet'
-        : switch (_filter) {
-            _QueueFilter.active => 'No active orders',
-            _QueueFilter.ready => 'Nothing ready for pickup',
-            _QueueFilter.history => 'No order history',
-          };
+        : _searching
+        ? 'No matching order numbers'
+        : _filter.emptyMessage;
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),

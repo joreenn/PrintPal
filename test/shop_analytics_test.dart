@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:print_pal/order_models.dart';
+import 'package:print_pal/order_rejection_reason.dart';
 import 'package:print_pal/shop_analytics.dart';
 
 void main() {
@@ -132,6 +133,54 @@ void main() {
     expect(find.text('Each bar groups up to 14 days.'), findsOneWidget);
     expect(find.text('Date breakdown'), findsOneWidget);
   });
+
+  testWidgets('rejection chart ranks reasons in the selected date range', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final today = DateUtils.dateOnly(DateTime.now());
+    DateTime daysAgo(int days) =>
+        DateTime(today.year, today.month, today.day - days);
+    final unreadable = OrderRejectionReason.unreadablePdf.feedback!;
+    final paper = OrderRejectionReason.paperUnavailable.feedback!;
+    final pickup = OrderRejectionReason.pickupUnavailable.feedback!;
+    final orders = [
+      _order(today, OrderStatus.rejected, rejectionReason: paper),
+      _order(today, OrderStatus.rejected, rejectionReason: unreadable),
+      _order(
+        daysAgo(1),
+        OrderStatus.rejected,
+        rejectionReason: '$unreadable\n\nThe last page did not open.',
+      ),
+      _order(daysAgo(1), OrderStatus.rejected, rejectionReason: 'Legacy note'),
+      _order(
+        today,
+        OrderStatus.rejected,
+        rejectionReason: paper,
+        deleting: true,
+      ),
+      _order(daysAgo(10), OrderStatus.rejected, rejectionReason: pickup),
+    ];
+    await tester.pumpWidget(_screen(orders, scale: 1.5));
+    await tester.scrollUntilVisible(find.text('Other'), 180);
+    expect(_reasonCount('Unreadable PDF', '2'), findsOneWidget);
+    expect(_reasonCount('Paper size unavailable', '1'), findsOneWidget);
+    expect(_reasonCount('Other', '1'), findsOneWidget);
+    expect(find.text('Pickup time unavailable'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Unreadable PDF')).dy,
+      lessThan(tester.getTopLeft(find.text('Paper size unavailable')).dy),
+    );
+
+    await tester.scrollUntilVisible(find.text('Custom'), -250);
+    await _chooseCustomDates(tester, daysAgo(10), daysAgo(10));
+    await tester.scrollUntilVisible(find.text('Pickup time unavailable'), 180);
+    expect(_reasonCount('Pickup time unavailable', '1'), findsOneWidget);
+    expect(find.text('Unreadable PDF'), findsNothing);
+    expect(find.text('Other'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Future<void> _chooseCustomDates(
@@ -158,6 +207,11 @@ Finder _metricValue(String label, String value) => find.descendant(
   matching: find.text(value),
 );
 
+Finder _reasonCount(String label, String value) => find.descendant(
+  of: find.ancestor(of: find.text(label), matching: find.byType(Row)),
+  matching: find.text(value),
+);
+
 Widget _screen(List<PrintOrder> orders, {double scale = 1}) => MaterialApp(
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
@@ -172,6 +226,7 @@ PrintOrder _order(
   bool paid = false,
   bool deleting = false,
   int? revisedTotal,
+  String? rejectionReason,
 }) => PrintOrder(
   id: 'PP-2345ABCD',
   draft: OrderDraft(
@@ -200,4 +255,5 @@ PrintOrder _order(
   deleting: deleting,
   revisedTotal: revisedTotal,
   revisionApproved: revisedTotal != null,
+  rejectionReason: rejectionReason,
 );

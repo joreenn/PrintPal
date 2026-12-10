@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +7,8 @@ import 'package:pdfx/pdfx.dart';
 
 import 'order_display.dart';
 import 'order_models.dart';
+import 'order_pdf_preview.dart';
+import 'order_rejection_reason.dart';
 import 'order_store.dart';
 
 class OrderDetailsScreen extends StatefulWidget {
@@ -60,18 +61,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       final file = File.fromUri(folder.uri.resolve('document.pdf'));
       try {
         await file.writeAsBytes(bytes);
-        final document = await PdfDocument.openFile(file.path);
-        try {
-          if (!mounted) return;
-          final route = MaterialPageRoute<void>(
-            builder: (_) =>
-                _PdfPreview(fileName: order.draft.fileName, document: document),
-          );
-          await Navigator.of(context).push(route);
-          await route.completed;
-        } finally {
-          await document.close();
-        }
+        if (!mounted) return;
+        await showOrderPdfPreview(
+          context,
+          fileName: order.draft.fileName,
+          openDocument: () => PdfDocument.openFile(file.path),
+        );
       } finally {
         try {
           if (await file.exists()) await file.delete();
@@ -1230,27 +1225,6 @@ class _RevisionDialogState extends State<_RevisionDialog> {
   }
 }
 
-enum _RejectionReason {
-  unreadablePdf(
-    'Unreadable PDF',
-    'The shop could not open your PDF. Export a readable copy and upload it again.',
-  ),
-  paperUnavailable(
-    'Paper size unavailable',
-    'The requested paper size is unavailable. Choose a different paper size and reorder.',
-  ),
-  pickupUnavailable(
-    'Pickup time unavailable',
-    'The shop cannot meet the requested pickup time. Choose a different pickup time and reorder.',
-  ),
-  other('Other');
-
-  const _RejectionReason(this.label, [this.feedback]);
-
-  final String label;
-  final String? feedback;
-}
-
 class _RejectDialog extends StatefulWidget {
   const _RejectDialog({required this.onReject});
 
@@ -1263,7 +1237,7 @@ class _RejectDialog extends StatefulWidget {
 class _RejectDialogState extends State<_RejectDialog> {
   final _formKey = GlobalKey<FormState>();
   final _details = TextEditingController();
-  _RejectionReason? _reason;
+  OrderRejectionReason? _reason;
   bool _saving = false;
   String? _error;
 
@@ -1314,13 +1288,13 @@ class _RejectDialogState extends State<_RejectDialog> {
             mainAxisSize: MainAxisSize.min,
             spacing: 12,
             children: [
-              DropdownButtonFormField<_RejectionReason>(
+              DropdownButtonFormField<OrderRejectionReason>(
                 initialValue: _reason,
                 isExpanded: true,
                 itemHeight: null,
                 decoration: const InputDecoration(labelText: 'Reason'),
                 items: [
-                  for (final reason in _RejectionReason.values)
+                  for (final reason in OrderRejectionReason.values)
                     DropdownMenuItem(value: reason, child: Text(reason.label)),
                 ],
                 onChanged: _saving
@@ -1338,12 +1312,12 @@ class _RejectDialogState extends State<_RejectDialog> {
                   maxLines: 4,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: InputDecoration(
-                    labelText: reason == _RejectionReason.other
+                    labelText: reason == OrderRejectionReason.other
                         ? 'Message to customer'
                         : 'Details (optional)',
                     alignLabelWithHint: true,
                   ),
-                  validator: reason == _RejectionReason.other
+                  validator: reason == OrderRejectionReason.other
                       ? _validateReason
                       : null,
                 ),
@@ -1370,136 +1344,6 @@ class _RejectDialogState extends State<_RejectDialog> {
             child: Text(_saving ? 'Rejecting…' : 'Reject order'),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _PdfPreview extends StatefulWidget {
-  const _PdfPreview({required this.fileName, required this.document});
-
-  final String fileName;
-  final PdfDocument document;
-
-  @override
-  State<_PdfPreview> createState() => _PdfPreviewState();
-}
-
-class _PdfPreviewState extends State<_PdfPreview> {
-  late final _controller = PdfController(
-    document: Future.value(widget.document),
-  );
-  int _page = 1;
-
-  static Future<PdfPageImage?> _renderPage(PdfPage page) {
-    final scale = math.min(2.0, 1600 / math.max(page.width, page.height));
-    return page.render(
-      width: math.max(1.0, page.width * scale),
-      height: math.max(1.0, page.height * scale),
-      format: PdfPageImageFormat.jpeg,
-      backgroundColor: '#ffffff',
-    );
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final count = widget.document.pagesCount;
-    final colors = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.fileName,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      body: ColoredBox(
-        color: colors.surfaceContainerLow,
-        child: PdfView(
-          controller: _controller,
-          renderer: _renderPage,
-          onPageChanged: (page) {
-            if (mounted) setState(() => _page = page);
-          },
-          builders: PdfViewBuilders<DefaultBuilderOptions>(
-            options: const DefaultBuilderOptions(),
-            documentLoaderBuilder: (_) => const Center(
-              child: CircularProgressIndicator(semanticsLabel: 'Loading PDF'),
-            ),
-            pageLoaderBuilder: (_) => const Center(
-              child: CircularProgressIndicator(semanticsLabel: 'Loading page'),
-            ),
-            errorBuilder: (_, _) => const Center(
-              child: Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  'This PDF could not be displayed.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surface,
-          border: Border(top: BorderSide(color: colors.outlineVariant)),
-        ),
-        child: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: count == 1
-              ? const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 10),
-                  child: Text('1 page', textAlign: TextAlign.center),
-                )
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      constraints: const BoxConstraints(
-                        minWidth: 48,
-                        minHeight: 48,
-                      ),
-                      tooltip: 'Previous page',
-                      onPressed: _page <= 1
-                          ? null
-                          : () => _controller.previousPage(
-                              duration: const Duration(milliseconds: 200),
-                              curve: Curves.easeOut,
-                            ),
-                      icon: const Icon(Icons.chevron_left),
-                    ),
-                    Flexible(
-                      child: Text(
-                        'Page $_page of $count',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                    IconButton(
-                      constraints: const BoxConstraints(
-                        minWidth: 48,
-                        minHeight: 48,
-                      ),
-                      tooltip: 'Next page',
-                      onPressed: _page >= count
-                          ? null
-                          : () => _controller.nextPage(
-                              duration: const Duration(milliseconds: 200),
-                              curve: Curves.easeOut,
-                            ),
-                      icon: const Icon(Icons.chevron_right),
-                    ),
-                  ],
-                ),
-        ),
       ),
     );
   }

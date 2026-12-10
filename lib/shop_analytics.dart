@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'order_models.dart';
+import 'order_rejection_reason.dart';
 
 class ShopAnalytics extends StatefulWidget {
   const ShopAnalytics({super.key, required this.orders, this.syncNotice});
@@ -79,6 +80,14 @@ class _AnalyticsTotals {
       received++;
       bucket.orders++;
       statuses.update(order.status, (count) => count + 1, ifAbsent: () => 1);
+      if (order.status == OrderStatus.rejected) {
+        final reason = OrderRejectionReason.fromFeedback(order.rejectionReason);
+        rejectionReasons.update(
+          reason,
+          (count) => count + 1,
+          ifAbsent: () => 1,
+        );
+      }
       if (order.paid && order.status == OrderStatus.completed) {
         paid += order.total;
         bucket.paid += order.total;
@@ -93,6 +102,7 @@ class _AnalyticsTotals {
   late final List<_DateTotals> activity;
   late final int daysPerBar;
   final statuses = <OrderStatus, int>{};
+  final rejectionReasons = <OrderRejectionReason, int>{};
   int received = 0;
   int paid = 0;
 }
@@ -226,6 +236,11 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
           _Section(
             title: 'Order status',
             child: _StatusChart(totals: totals),
+          ),
+          const SizedBox(height: 16),
+          _Section(
+            title: 'Rejection reasons',
+            child: _RejectionChart(totals: totals),
           ),
           const SizedBox(height: 12),
           const Text('Based on orders currently saved in PrintPal.'),
@@ -546,42 +561,90 @@ class _StatusChart extends StatelessWidget {
   final _AnalyticsTotals totals;
 
   @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (final status in OrderStatus.values)
+        if (totals.statuses[status] case final count?)
+          _CategoryBar(
+            label: status.label,
+            count: count,
+            share: count / totals.received,
+          ),
+    ],
+  );
+}
+
+class _RejectionChart extends StatelessWidget {
+  const _RejectionChart({required this.totals});
+
+  final _AnalyticsTotals totals;
+
+  @override
+  Widget build(BuildContext context) {
+    final reasons = totals.rejectionReasons.entries.toList()
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        return byCount != 0 ? byCount : a.key.index.compareTo(b.key.index);
+      });
+    if (reasons.isEmpty) return const Text('No rejections in this period.');
+    final rejected = totals.statuses[OrderStatus.rejected]!;
+    return Column(
+      children: [
+        for (final reason in reasons)
+          _CategoryBar(
+            label: reason.key.label,
+            count: reason.value,
+            share: reason.value / rejected,
+          ),
+      ],
+    );
+  }
+}
+
+class _CategoryBar extends StatelessWidget {
+  const _CategoryBar({
+    required this.label,
+    required this.count,
+    required this.share,
+  });
+
+  final String label;
+  final int count;
+  final double share;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final labels = MaterialLocalizations.of(context);
-    return Column(
-      children: [
-        for (final status in OrderStatus.values)
-          if (totals.statuses[status] case final count?)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: Text(status.label)),
-                      const SizedBox(width: 8),
-                      Text(
-                        labels.formatDecimal(count),
-                        style: theme.textTheme.titleSmall,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ExcludeSemantics(
-                    child: LinearProgressIndicator(
-                      value: count / totals.received,
-                      minHeight: 8,
-                      borderRadius: BorderRadius.circular(8),
-                      backgroundColor: colors.surfaceContainerLow,
-                      color: colors.primary,
-                    ),
-                  ),
-                ],
-              ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        children: [
+          MergeSemantics(
+            child: Row(
+              children: [
+                Expanded(child: Text(label)),
+                const SizedBox(width: 8),
+                Text(
+                  labels.formatDecimal(count),
+                  style: theme.textTheme.titleSmall,
+                ),
+              ],
             ),
-      ],
+          ),
+          const SizedBox(height: 6),
+          ExcludeSemantics(
+            child: LinearProgressIndicator(
+              value: share,
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(8),
+              backgroundColor: colors.surfaceContainerLow,
+              color: colors.primary,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

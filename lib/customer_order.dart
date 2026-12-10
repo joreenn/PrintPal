@@ -8,6 +8,7 @@ import 'package:pdfx/pdfx.dart';
 
 import 'order_display.dart';
 import 'order_models.dart';
+import 'order_pdf_preview.dart';
 import 'order_store.dart' show OrderActionException;
 
 class NewPrintOrderScreen extends StatefulWidget {
@@ -193,6 +194,15 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
     return _parsePageRanges(_pages.text, _pageCount);
   }
 
+  List<int>? _previewPages() {
+    try {
+      return _selectedPages();
+    } on FormatException {
+      // Keep the document available while a page range is being edited.
+      return null;
+    }
+  }
+
   void _changeCopies(int copies) {
     setState(() => _copies.text = copies.toString());
   }
@@ -283,6 +293,8 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
       MaterialPageRoute(
         builder: (_) => _ReviewOrderScreen(
           fileName: fileName,
+          pdf: pdf,
+          selectedPages: pages,
           paperSize: _paperSize,
           mode: _mode,
           pages: _customPages ? _pages.text.trim() : 'All ($allPagesLabel)',
@@ -357,6 +369,13 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                   selecting: _selectingFile,
                   onChoose: _choosePdf,
                 ),
+                if (_pdf case final pdf?)
+                  OrderPdfPreviewButton(
+                    fileName: _fileName!,
+                    pdf: pdf,
+                    readSelectedPages: _previewPages,
+                    enabled: !_selectingFile,
+                  ),
                 if (previous != null && readOriginal != null && _pdf == null)
                   OutlinedButton.icon(
                     onPressed: _selectingFile
@@ -498,6 +517,8 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
 class _ReviewOrderScreen extends StatefulWidget {
   const _ReviewOrderScreen({
     required this.fileName,
+    required this.pdf,
+    required this.selectedPages,
     required this.paperSize,
     required this.mode,
     required this.pages,
@@ -513,6 +534,8 @@ class _ReviewOrderScreen extends StatefulWidget {
   });
 
   final String fileName;
+  final Uint8List pdf;
+  final List<int> selectedPages;
   final PaperSize paperSize;
   final PrintMode mode;
   final String pages;
@@ -659,6 +682,12 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
                         ],
                       ),
                     ),
+                  ),
+                  OrderPdfPreviewButton(
+                    fileName: widget.fileName,
+                    pdf: widget.pdf,
+                    readSelectedPages: () => widget.selectedPages,
+                    enabled: !_submitting,
                   ),
                   _ReviewDetail(label: 'Paper', value: widget.paperSize.label),
                   _ReviewDetail(
