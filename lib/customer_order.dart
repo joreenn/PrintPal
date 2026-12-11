@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:pdfx/pdfx.dart';
 
+import 'customer_pickup_field.dart';
 import 'form_validation.dart';
 import 'order_display.dart';
 import 'order_input.dart';
@@ -541,36 +542,6 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
   final _pickupField = GlobalKey<FormFieldState<DateTime>>();
   bool _submitting = false;
 
-  Future<void> _choosePickup() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final now = DateTime.now();
-    final existing = _pickupField.currentState?.value;
-    final initial = existing != null && existing.isAfter(now)
-        ? existing
-        : now.add(const Duration(hours: 1));
-    final date = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: DateUtils.dateOnly(now),
-      lastDate: DateTime(now.year + 1, now.month, now.day),
-    );
-    if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(initial),
-    );
-    if (time == null || !mounted) return;
-    final pickup = DateTime(
-      date.year,
-      date.month,
-      date.day,
-      time.hour,
-      time.minute,
-    );
-    _pickupField.currentState!.didChange(pickup);
-    widget.onPickupChanged(pickup);
-  }
-
   Future<void> _placeOrder() async {
     if (_submitting || !validateAndRevealFirstError(_form.currentState!)) {
       return;
@@ -728,48 +699,11 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
                     autovalidateMode: AutovalidateMode.onUnfocus,
                     validator: validateContactNumber,
                   ),
-                  FormField<DateTime>(
+                  CustomerPickupField(
                     key: _pickupField,
+                    enabled: !_submitting,
                     initialValue: widget.preferredPickup,
-                    autovalidateMode: AutovalidateMode.onUserInteraction,
-                    validator: (value) {
-                      if (value == null) {
-                        return 'Choose a pickup date and time.';
-                      }
-                      if (!value.isAfter(DateTime.now())) {
-                        return 'Choose a pickup time in the future.';
-                      }
-                      return null;
-                    },
-                    builder: (field) {
-                      final pickup = field.value;
-                      final date = pickup == null
-                          ? null
-                          : MaterialLocalizations.of(
-                              context,
-                            ).formatMediumDate(pickup);
-                      final time = pickup == null
-                          ? null
-                          : TimeOfDay.fromDateTime(pickup).format(context);
-                      return InkWell(
-                        onTap: _submitting ? null : _choosePickup,
-                        canRequestFocus: !_submitting,
-                        borderRadius: BorderRadius.circular(12),
-                        child: InputDecorator(
-                          decoration: InputDecoration(
-                            labelText: 'Preferred pickup',
-                            suffixIcon: const Icon(Icons.event_outlined),
-                            errorText: field.errorText,
-                            enabled: !_submitting,
-                          ),
-                          child: Text(
-                            pickup == null
-                                ? 'Choose date and time'
-                                : '$date · $time',
-                          ),
-                        ),
-                      );
-                    },
+                    onChanged: widget.onPickupChanged,
                   ),
                   const _ReviewDetail(label: 'Payment', value: 'At pickup'),
                 ],
