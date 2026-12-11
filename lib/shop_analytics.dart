@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'order_models.dart';
 import 'order_rejection_reason.dart';
+import 'print_pal_layout.dart';
 import 'rejected_orders.dart';
 
 class ShopAnalytics extends StatefulWidget {
@@ -123,8 +124,7 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
     );
   }
 
-  Future<void> _selectPeriod(Set<_Period> selection) async {
-    final period = selection.firstOrNull ?? _period;
+  Future<void> _selectPeriod(_Period period) async {
     if (period != _Period.custom) {
       setState(() => _period = period);
       return;
@@ -167,7 +167,7 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
         : labels.formatShortMonthDay;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+      padding: PrintPalLayout.pagePadding,
       children: [
         if (widget.syncNotice case final notice?) ...[
           notice,
@@ -175,92 +175,92 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
         ],
         Semantics(
           header: true,
-          child: Text('Analytics', style: theme.textTheme.headlineMedium),
+          child: Text('Analytics', style: theme.textTheme.headlineLarge),
         ),
         const SizedBox(height: 4),
         Text(
           _formatRange(range.start, range.end, dateFormat),
-          style: theme.textTheme.bodyLarge,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
         ),
         const SizedBox(height: 16),
-        SegmentedButton<_Period>(
-          segments: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
             for (final period in _Period.values)
-              ButtonSegment(value: period, label: Text(period.label)),
+              ChoiceChip(
+                label: Text(period.label),
+                selected: _period == period,
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+                onSelected: (_) => _selectPeriod(period),
+              ),
           ],
-          selected: {_period},
-          // Tapping the selected Custom segment should reopen the picker.
-          emptySelectionAllowed: true,
-          onSelectionChanged: _selectPeriod,
-          showSelectedIcon: false,
-          expandedInsets: EdgeInsets.zero,
-          style: _segmentStyle,
         ),
         const SizedBox(height: 20),
         _Summary(totals: totals),
         const SizedBox(height: 16),
         if (totals.received == 0)
-          _Section(
+          PrintPalSection(
             title: 'No orders in this period',
-            child: Text(
-              widget.orders.isEmpty
-                  ? 'Orders will appear here once they are placed.'
-                  : 'Choose another date range.',
-            ),
+            children: [
+              Text(
+                widget.orders.isEmpty
+                    ? 'Orders will appear here once they are placed.'
+                    : 'Choose another date range.',
+              ),
+            ],
           )
         else ...[
-          _Section(
+          PrintPalSection(
             title: _metric.heading(daily: totals.daysPerBar == 1),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SegmentedButton<_Metric>(
-                  segments: [
-                    for (final metric in _Metric.values)
-                      ButtonSegment(value: metric, label: Text(metric.label)),
-                  ],
-                  selected: {_metric},
-                  onSelectionChanged: (selected) =>
-                      setState(() => _metric = selected.single),
-                  showSelectedIcon: false,
-                  expandedInsets: EdgeInsets.zero,
-                  style: _segmentStyle,
-                ),
-                const SizedBox(height: 20),
-                _ActivityChart(
-                  buckets: totals.activity,
-                  daysPerBar: totals.daysPerBar,
-                  metric: _metric,
-                ),
-              ],
-            ),
+            children: [
+              SegmentedButton<_Metric>(
+                segments: [
+                  for (final metric in _Metric.values)
+                    ButtonSegment(value: metric, label: Text(metric.label)),
+                ],
+                selected: {_metric},
+                onSelectionChanged: (selected) =>
+                    setState(() => _metric = selected.single),
+                showSelectedIcon: false,
+                expandedInsets: EdgeInsets.zero,
+                style: _segmentStyle,
+              ),
+              _ActivityChart(
+                buckets: totals.activity,
+                daysPerBar: totals.daysPerBar,
+                metric: _metric,
+              ),
+            ],
           ),
           const SizedBox(height: 16),
-          _Section(
+          PrintPalSection(
             title: 'Order status',
-            child: _StatusChart(
-              totals: totals,
-              onOpenRejected: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => RejectedOrdersScreen(
-                    orders: totals.rejectedOrders,
-                    dateRange: _formatRange(
-                      range.start,
-                      range.end,
-                      labels.formatShortDate,
+            children: [
+              _StatusChart(
+                totals: totals,
+                onOpenRejected: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => RejectedOrdersScreen(
+                      orders: totals.rejectedOrders,
+                      dateRange: _formatRange(
+                        range.start,
+                        range.end,
+                        labels.formatShortDate,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
+            ],
           ),
           const SizedBox(height: 16),
-          _Section(
+          PrintPalSection(
             title: 'Rejection reasons',
-            child: _RejectionChart(totals: totals),
+            children: [_RejectionChart(totals: totals)],
           ),
-          const SizedBox(height: 12),
-          const Text('Based on orders currently saved in PrintPal.'),
         ],
       ],
     );
@@ -336,9 +336,9 @@ class _MetricCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final foreground = emphasis ? colors.onPrimary : colors.onSurface;
+    final foreground = emphasis ? colors.onPrimaryContainer : colors.onSurface;
     return Card(
-      color: emphasis ? colors.primary : colors.surface,
+      color: emphasis ? colors.primaryContainer : colors.surface,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -358,31 +358,6 @@ class _MetricCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.child});
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(title, style: Theme.of(context).textTheme.titleLarge),
-          ),
-          const SizedBox(height: 12),
-          child,
-        ],
-      ),
-    ),
-  );
 }
 
 class _ActivityChart extends StatelessWidget {
@@ -483,7 +458,9 @@ class _ActivityChart extends StatelessWidget {
                                       heightFactor: value / ceiling,
                                       child: DecoratedBox(
                                         decoration: BoxDecoration(
-                                          color: colors.primary,
+                                          color: metric == _Metric.paid
+                                              ? colors.secondary
+                                              : colors.primary,
                                           borderRadius:
                                               const BorderRadius.vertical(
                                                 top: Radius.circular(4),
@@ -587,6 +564,7 @@ class _StatusChart extends StatelessWidget {
             label: status.label,
             count: count,
             share: count / totals.received,
+            isRejection: status == OrderStatus.rejected,
             onTap: status == OrderStatus.rejected ? onOpenRejected : null,
           ),
     ],
@@ -614,6 +592,7 @@ class _RejectionChart extends StatelessWidget {
             label: reason.key.label,
             count: reason.value,
             share: reason.value / rejected,
+            isRejection: true,
           ),
       ],
     );
@@ -625,12 +604,14 @@ class _CategoryBar extends StatelessWidget {
     required this.label,
     required this.count,
     required this.share,
+    required this.isRejection,
     this.onTap,
   });
 
   final String label;
   final int count;
   final double share;
+  final bool isRejection;
   final VoidCallback? onTap;
 
   @override
@@ -669,7 +650,7 @@ class _CategoryBar extends StatelessWidget {
               backgroundColor: onTap == null
                   ? colors.surfaceContainerLow
                   : colors.surface,
-              color: colors.primary,
+              color: isRejection ? colors.error : colors.primary,
             ),
           ),
         ],
@@ -678,10 +659,14 @@ class _CategoryBar extends StatelessWidget {
     if (onTap == null) return content;
     final radius = BorderRadius.circular(12);
     return Semantics(
+      container: true,
+      excludeSemantics: true,
       button: true,
+      label: '$label, ${labels.formatDecimal(count)}',
       hint: 'View rejected orders',
+      onTap: onTap,
       child: Material(
-        color: colors.surfaceContainerLow,
+        color: colors.errorContainer,
         borderRadius: radius,
         child: InkWell(
           borderRadius: radius,

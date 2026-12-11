@@ -11,6 +11,7 @@ import 'order_models.dart';
 import 'order_pdf_preview.dart';
 import 'order_rejection_reason.dart';
 import 'order_store.dart';
+import 'print_pal_layout.dart';
 
 class OrderDetailsScreen extends StatefulWidget {
   const OrderDetailsScreen({
@@ -198,9 +199,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             top: false,
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
+                constraints: const BoxConstraints(
+                  maxWidth: PrintPalLayout.contentWidth,
+                ),
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                  padding: PrintPalLayout.pagePadding,
                   children: [
                     _OrderHeader(order: order, isStaff: widget.isStaff),
                     if (rejected) ...[
@@ -251,11 +254,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       _ProgressCard(order: order),
                     ],
                     if (widget.isStaff) ...[
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 16),
                       document,
                     ],
-                    const SizedBox(height: 24),
-                    _Section(
+                    const SizedBox(height: 16),
+                    PrintPalSection(
                       title: rejected
                           ? 'Contact and request'
                           : 'Contact and payment',
@@ -286,10 +289,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ],
                     ),
                     if (!widget.isStaff) ...[
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 16),
                       document,
                     ],
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
                     _PriceCard(order: order),
                     if (widget.isStaff &&
                         (order.status == OrderStatus.completed ||
@@ -449,32 +452,11 @@ class _RatesScreenState extends State<RatesScreen> {
     final rates = widget.store.rates;
     return Scaffold(
       appBar: AppBar(title: const Text('Print rates')),
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          border: Border(
-            top: BorderSide(
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
-          ),
-        ),
-        child: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-          child: Center(
-            heightFactor: 1,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _busy ? null : _saveRates,
-                  icon: const Icon(Icons.check),
-                  label: Text(_busy ? 'Saving rates…' : 'Save rates'),
-                ),
-              ),
-            ),
-          ),
+      bottomNavigationBar: PrintPalActionBar(
+        child: FilledButton.icon(
+          onPressed: _busy ? null : _saveRates,
+          icon: const Icon(Icons.check),
+          label: Text(_busy ? 'Saving rates…' : 'Save rates'),
         ),
       ),
       body: SafeArea(
@@ -482,22 +464,24 @@ class _RatesScreenState extends State<RatesScreen> {
         bottom: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 600),
+            constraints: const BoxConstraints(
+              maxWidth: PrintPalLayout.formWidth,
+            ),
             child: Form(
               key: _formKey,
               autovalidateMode: AutovalidateMode.onUserInteraction,
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                padding: PrintPalLayout.pagePadding,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
                       'Price per printed side',
-                      style: Theme.of(context).textTheme.titleLarge,
+                      style: Theme.of(context).textTheme.bodyLarge,
                     ),
                     const SizedBox(height: 16),
                     for (final paper in PaperSize.values) ...[
-                      _Section(
+                      PrintPalSection(
                         title: paper.label,
                         children: [
                           LayoutBuilder(
@@ -581,39 +565,31 @@ class _OrderHeader extends StatelessWidget {
       OrderStatus.readyForPickup when isStaff => 'To collect',
       _ => 'Total',
     };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: rejected ? colors.surface : colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: colors.outlineVariant),
-      ),
+    return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
-            OrderStatusBadge(order: order, announceChanges: true),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 4,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 8,
               children: [
                 Semantics(
                   header: true,
-                  child: Text(
-                    order.id,
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
+                  child: Text(order.id, style: theme.textTheme.headlineSmall),
                 ),
-                Text(
-                  'Placed ${formatOrderDateTime(context, order.createdAt)}',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
+                OrderStatusBadge(order: order, announceChanges: true),
               ],
+            ),
+            Text(
+              'Placed ${formatOrderDateTime(context, order.createdAt)}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
             ),
             if (!rejected) ...[
               const Divider(height: 1),
@@ -654,9 +630,8 @@ class _OrderHeader extends StatelessWidget {
                                 ? order.quote.total
                                 : order.total,
                           ),
-                          style: theme.textTheme.titleLarge?.copyWith(
+                          style: theme.textTheme.headlineSmall?.copyWith(
                             color: colors.primary,
-                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ],
@@ -680,7 +655,7 @@ class _RevisionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _Section(
+    return PrintPalSection(
       title: order.revisionApproved
           ? 'Price approved'
           : 'Price approval pending',
@@ -721,7 +696,7 @@ class _DocumentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final draft = order.draft;
-    return _Section(
+    return PrintPalSection(
       title: 'Document and print settings',
       children: [
         DecoratedBox(
@@ -808,7 +783,7 @@ class _PriceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final quote = order.quote;
-    return _Section(
+    return PrintPalSection(
       title: 'Price breakdown',
       children: [
         if (quote.blackAndWhitePages > 0)
@@ -975,42 +950,6 @@ class _ProgressCard extends StatelessWidget {
   }
 }
 
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.children});
-
-  final String title;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          header: true,
-          child: Text(title, style: theme.textTheme.titleLarge),
-        ),
-        const SizedBox(height: 8),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < children.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 12),
-                  children[i],
-                ],
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _Detail extends StatelessWidget {
   const _Detail({
     required this.label,
@@ -1039,7 +978,6 @@ class _Detail extends StatelessWidget {
       style: emphasized
           ? theme.textTheme.titleMedium?.copyWith(
               color: theme.colorScheme.primary,
-              fontWeight: FontWeight.w800,
             )
           : theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
     );

@@ -13,15 +13,11 @@ import 'order_display.dart';
 import 'order_models.dart';
 import 'order_repository.dart';
 import 'order_store.dart';
+import 'print_pal_layout.dart';
 import 'print_pal_logo.dart';
+import 'print_pal_theme.dart';
 import 'shop_analytics.dart';
 import 'shop_queue.dart';
-
-const _ink = Color(0xFF142923);
-const _teal = Color(0xFF0B5C49);
-const _mint = Color(0xFFE8F3ED);
-const _canvas = Color(0xFFF5F7F4);
-const _line = Color(0xFFD4DFD8);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,121 +29,10 @@ class PrintPalApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ColorScheme.fromSeed(seedColor: _teal).copyWith(
-      primary: _teal,
-      onPrimary: Colors.white,
-      primaryContainer: const Color(0xFFD4EEE1),
-      onPrimaryContainer: const Color(0xFF154638),
-      surface: Colors.white,
-      onSurface: _ink,
-      onSurfaceVariant: const Color(0xFF465A51),
-      surfaceContainerLow: _mint,
-      outline: const Color(0xFF75867D),
-      outlineVariant: _line,
-    );
-    final base = ThemeData(colorScheme: colors);
-    final buttonShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(14),
-    );
-    final fieldBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide(color: colors.outline),
-    );
     return MaterialApp(
       title: 'PrintPal',
       debugShowCheckedModeBanner: false,
-      theme: base.copyWith(
-        scaffoldBackgroundColor: _canvas,
-        textTheme: base.textTheme.copyWith(
-          headlineMedium: base.textTheme.headlineMedium?.copyWith(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -1.0,
-          ),
-          headlineSmall: base.textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.4,
-          ),
-          titleLarge: base.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.25,
-          ),
-          titleMedium: base.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-          bodyMedium: base.textTheme.bodyMedium?.copyWith(height: 1.4),
-        ),
-        appBarTheme: const AppBarThemeData(
-          backgroundColor: _canvas,
-          foregroundColor: _ink,
-          surfaceTintColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-          toolbarHeight: 64,
-          titleTextStyle: TextStyle(
-            color: _ink,
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.4,
-          ),
-          centerTitle: false,
-        ),
-        cardTheme: CardThemeData(
-          color: colors.surface,
-          elevation: 0,
-          margin: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: _line),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          errorMaxLines: 3,
-          fillColor: colors.surface,
-          border: fieldBorder,
-          enabledBorder: fieldBorder,
-          focusedBorder: fieldBorder.copyWith(
-            borderSide: const BorderSide(color: _teal, width: 2),
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 14,
-          ),
-        ),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(0, 52),
-            shape: buttonShape,
-          ),
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 48),
-            shape: buttonShape,
-            side: const BorderSide(color: _line),
-          ),
-        ),
-        textButtonTheme: TextButtonThemeData(
-          style: TextButton.styleFrom(
-            minimumSize: const Size(0, 48),
-            shape: buttonShape,
-          ),
-        ),
-        navigationBarTheme: NavigationBarThemeData(
-          backgroundColor: colors.surface,
-          indicatorColor: colors.primaryContainer,
-          surfaceTintColor: Colors.transparent,
-          elevation: 0,
-          height: 68,
-        ),
-        chipTheme: ChipThemeData(
-          backgroundColor: colors.surface,
-          selectedColor: colors.primaryContainer,
-          side: const BorderSide(color: _line),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
+      theme: printPalTheme(),
       home: useFirebase ? const _CloudStart() : const _StartScreen(),
     );
   }
@@ -331,10 +216,13 @@ class _Home extends StatefulWidget {
 
 class _HomeState extends State<_Home> {
   _HomeTab? _selection;
-  _HomeTab get _tab =>
-      _selection ??
-      (widget.staffRole == true ? _HomeTab.shop : _HomeTab.customer);
-  bool get _isStaff => widget.staffRole ?? _tab != _HomeTab.customer;
+  _HomeTab get _tab => switch (widget.staffRole) {
+    true =>
+      _selection == _HomeTab.analytics ? _HomeTab.analytics : _HomeTab.shop,
+    false => _HomeTab.customer,
+    null => _selection ?? _HomeTab.customer,
+  };
+  bool get _isStaff => _tab != _HomeTab.customer;
   ShopQueueFilter _filter = ShopQueueFilter.active;
   final _orderSearch = TextEditingController();
   bool get _searching => _orderSearch.text.trim().isNotEmpty;
@@ -427,26 +315,29 @@ class _HomeState extends State<_Home> {
       };
       final guestOrder = widget.isGuest ? visible.firstOrNull : null;
       final syncNotice = store.syncFailed ? _buildSyncNotice() : null;
-      return Scaffold(
-        appBar: AppBar(
-          titleSpacing: 16,
-          actions: [
-            if (widget.signOut != null)
-              IconButton(
-                onPressed: _leaveSession,
-                tooltip: widget.isGuest ? 'Exit guest mode' : 'Sign out',
-                icon: const Icon(Icons.logout_outlined),
+      final width = MediaQuery.sizeOf(context).width;
+      final hasNavigation = !widget.isGuest && tabs.isNotEmpty;
+      final useRail = hasNavigation && width >= 900;
+      final showNewOrder =
+          !_isStaff &&
+          (!widget.isGuest ||
+              guestOrder == null ||
+              guestOrder.status == OrderStatus.completed ||
+              guestOrder.canReorder);
+      final colors = Theme.of(context).colorScheme;
+      void selectTab(int index) {
+        FocusScope.of(context).unfocus();
+        setState(() => _selection = tabs[index]);
+      }
+
+      final navigation = hasNavigation && !useRail
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: colors.outlineVariant)),
               ),
-            if (widget.signOut != null) const SizedBox(width: 12),
-          ],
-          title: const PrintPalLogo(height: 34),
-        ),
-        bottomNavigationBar: widget.isGuest || tabs.isEmpty
-            ? null
-            : NavigationBar(
+              child: NavigationBar(
                 selectedIndex: tabs.indexOf(_tab),
-                onDestinationSelected: (index) =>
-                    setState(() => _selection = tabs[index]),
+                onDestinationSelected: selectTab,
                 destinations: [
                   for (final tab in tabs)
                     NavigationDestination(
@@ -456,50 +347,98 @@ class _HomeState extends State<_Home> {
                     ),
                 ],
               ),
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 740),
-            child: _isStaff && _tab == _HomeTab.analytics
-                ? ShopAnalytics(orders: orders, syncNotice: syncNotice)
-                : ListView.builder(
-                    key: PageStorageKey(
-                      widget.isGuest
-                          ? 'guest'
-                          : _isStaff
-                          ? 'shop'
-                          : 'customer',
-                    ),
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    itemCount: widget.isGuest
-                        ? (guestOrder == null ? 1 : 2)
-                        : (visible.isEmpty ? 2 : visible.length + 1),
-                    itemBuilder: (context, index) {
-                      if (index == 0) {
-                        return _buildIntro(
-                          context,
-                          orders,
-                          now,
-                          guestOrder,
-                          syncNotice,
-                        );
-                      }
-                      if (visible.isEmpty) return _buildEmpty(context);
-                      final item = visible[index - 1];
-                      return _OrderTile(
-                        order: item,
-                        isStaff: _isStaff,
-                        onTap: () => Navigator.of(
-                          context,
-                        ).push<void>(_detailsRoute(item.id, isStaff: _isStaff)),
-                        onReorder: !_isStaff && item.canReorder
-                            ? () => _reorder(item)
-                            : null,
-                      );
-                    },
-                  ),
+            )
+          : null;
+      final content = Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: PrintPalLayout.contentWidth,
           ),
+          child: _tab == _HomeTab.analytics
+              ? ShopAnalytics(orders: orders, syncNotice: syncNotice)
+              : ListView.builder(
+                  key: PageStorageKey(widget.isGuest ? 'guest' : _tab.name),
+                  padding: PrintPalLayout.pagePadding,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  itemCount: widget.isGuest || visible.isEmpty
+                      ? 2
+                      : visible.length + 1,
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return _buildIntro(context, orders, now, syncNotice);
+                    }
+                    if (visible.isEmpty) return _buildEmpty(context);
+                    final order = visible[index - 1];
+                    return _OrderTile(
+                      key: ValueKey(order.id),
+                      order: order,
+                      isStaff: _isStaff,
+                      onTap: () => Navigator.of(
+                        context,
+                      ).push<void>(_detailsRoute(order.id, isStaff: _isStaff)),
+                      onReorder: !_isStaff && order.canReorder
+                          ? () => _reorder(order)
+                          : null,
+                    );
+                  },
+                ),
+        ),
+      );
+      return Scaffold(
+        appBar: AppBar(
+          titleSpacing: PrintPalLayout.gutter,
+          actions: [
+            if (widget.signOut != null)
+              IconButton(
+                onPressed: _leaveSession,
+                tooltip: widget.isGuest ? 'Exit guest mode' : 'Sign out',
+                icon: const Icon(Icons.logout_outlined),
+              ),
+            if (widget.signOut != null) const SizedBox(width: 8),
+          ],
+          title: const PrintPalLogo(height: 28),
+        ),
+        bottomNavigationBar: showNewOrder
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PrintPalActionBar(
+                    includeBottomInset: navigation == null,
+                    child: _NewOrderAction(
+                      onPressed: _newOrder,
+                      secondary: guestOrder?.canReorder ?? false,
+                    ),
+                  ),
+                  ?navigation,
+                ],
+              )
+            : navigation,
+        body: SafeArea(
+          top: false,
+          child: useRail
+              ? Row(
+                  children: [
+                    NavigationRail(
+                      extended: true,
+                      minExtendedWidth: 176,
+                      groupAlignment: -0.9,
+                      selectedIndex: tabs.indexOf(_tab),
+                      onDestinationSelected: selectTab,
+                      destinations: [
+                        for (final tab in tabs)
+                          NavigationRailDestination(
+                            icon: Icon(tab.icon),
+                            selectedIcon: Icon(tab.selectedIcon),
+                            label: Text(tab.label),
+                          ),
+                      ],
+                    ),
+                    VerticalDivider(width: 1, color: colors.outlineVariant),
+                    Expanded(child: content),
+                  ],
+                )
+              : content,
         ),
       );
     },
@@ -509,28 +448,23 @@ class _HomeState extends State<_Home> {
     BuildContext context,
     List<PrintOrder> orders,
     DateTime now,
-    PrintOrder? guestOrder,
     Widget? syncNotice,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (syncNotice != null) ...[syncNotice, const SizedBox(height: 16)],
-        if (widget.isGuest)
-          _buildGuestHeader(context, guestOrder)
-        else if (_isStaff)
+        if (_isStaff)
           _buildShopHeader(context, orders, now)
         else ...[
           Semantics(
             header: true,
             child: Text(
-              'My orders',
-              style: Theme.of(context).textTheme.headlineMedium,
+              widget.isGuest ? 'Guest order' : 'My orders',
+              style: Theme.of(context).textTheme.headlineLarge,
             ),
           ),
-          const SizedBox(height: 16),
-          _NewOrderAction(onPressed: _newOrder),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
         ],
       ],
     );
@@ -553,36 +487,6 @@ class _HomeState extends State<_Home> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildGuestHeader(BuildContext context, PrintOrder? order) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          header: true,
-          child: Text('Guest order', style: theme.textTheme.headlineMedium),
-        ),
-        const SizedBox(height: 16),
-        if (order == null)
-          _NewOrderAction(onPressed: _newOrder)
-        else if (order.status == OrderStatus.completed) ...[
-          _NewOrderAction(onPressed: _newOrder),
-          const SizedBox(height: 16),
-        ] else if (order.canReorder) ...[
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              onPressed: _newOrder,
-              icon: const Icon(Icons.add),
-              label: const Text('New print order'),
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-      ],
     );
   }
 
@@ -615,24 +519,22 @@ class _HomeState extends State<_Home> {
     DateTime now,
   ) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(top: 6, bottom: 14),
+      padding: const EdgeInsets.only(bottom: 16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
+            alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 16,
-            runSpacing: 8,
+            spacing: 12,
             children: [
               Semantics(
                 header: true,
-                child: Text(
-                  'Shop queue',
-                  style: theme.textTheme.headlineMedium,
-                ),
+                child: Text('Shop queue', style: theme.textTheme.headlineLarge),
               ),
-              OutlinedButton.icon(
+              TextButton.icon(
                 onPressed: _openRates,
                 icon: const Icon(Icons.price_change_outlined, size: 19),
                 label: const Text('Edit rates'),
@@ -675,9 +577,12 @@ class _HomeState extends State<_Home> {
               children: [
                 for (final filter in ShopQueueFilter.values)
                   ChoiceChip(
-                    avatar: Icon(filter.icon, size: 16),
                     showCheckmark: false,
-                    side: BorderSide(color: _filter == filter ? _teal : _line),
+                    side: BorderSide(
+                      color: _filter == filter
+                          ? colors.primary
+                          : colors.outlineVariant,
+                    ),
                     label: Text(
                       '${filter.label} (${orders.where((order) => filter.includes(order, now)).length})',
                     ),
@@ -700,20 +605,16 @@ class _HomeState extends State<_Home> {
         : _filter.emptyMessage;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-        child: Column(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          spacing: 12,
           children: [
             _IconTile(
               icon: _isStaff
                   ? Icons.inbox_outlined
                   : Icons.receipt_long_outlined,
             ),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              style: theme.textTheme.titleMedium,
-              textAlign: TextAlign.center,
-            ),
+            Expanded(child: Text(title, style: theme.textTheme.titleMedium)),
           ],
         ),
       ),
@@ -748,33 +649,18 @@ Future<void> _confirmGuestExit(
 }
 
 class _NewOrderAction extends StatelessWidget {
-  const _NewOrderAction({required this.onPressed});
+  const _NewOrderAction({required this.onPressed, required this.secondary});
 
   final VoidCallback onPressed;
+  final bool secondary;
 
   @override
   Widget build(BuildContext context) {
-    return FilledButton(
-      onPressed: onPressed,
-      style: FilledButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        minimumSize: const Size(0, 64),
-      ),
-      child: const Row(
-        children: [
-          Icon(Icons.add_rounded),
-          SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'New print order',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-          ),
-          SizedBox(width: 8),
-          Icon(Icons.arrow_forward_rounded, size: 20),
-        ],
-      ),
-    );
+    const icon = Icon(Icons.add_rounded);
+    const label = Text('New print order');
+    return secondary
+        ? OutlinedButton.icon(onPressed: onPressed, icon: icon, label: label)
+        : FilledButton.icon(onPressed: onPressed, icon: icon, label: label);
   }
 }
 
@@ -784,20 +670,26 @@ class _IconTile extends StatelessWidget {
   final IconData icon;
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: 44,
-    height: 44,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: _mint,
-      borderRadius: BorderRadius.circular(11),
-    ),
-    child: Icon(icon, color: _teal, size: 22),
-  );
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ExcludeSemantics(
+      child: Container(
+        width: 40,
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, color: colors.primary, size: 20),
+      ),
+    );
+  }
 }
 
 class _OrderTile extends StatelessWidget {
   const _OrderTile({
+    super.key,
     required this.order,
     required this.isStaff,
     required this.onTap,
@@ -876,23 +768,22 @@ class _OrderTile extends StatelessWidget {
                     ],
                   ),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 12,
+                    runSpacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       OrderStatusBadge(order: order),
                       if (needsApproval)
-                        const _StatusLabel(
+                        _StatusLabel(
                           'Price approval needed',
-                          Color(0xFFFFE9BD),
-                          Color(0xFF684609),
+                          colors.tertiaryContainer,
+                          colors.onTertiaryContainer,
                         ),
                       if (!rejected)
                         Text(
                           '₱$displayedTotal',
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: theme.textTheme.titleMedium,
                         ),
                     ],
                   ),

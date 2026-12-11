@@ -11,6 +11,7 @@ import 'order_input.dart';
 import 'order_models.dart';
 import 'order_pdf_preview.dart';
 import 'order_store.dart' show OrderActionException;
+import 'print_pal_layout.dart';
 
 class NewPrintOrderScreen extends StatefulWidget {
   const NewPrintOrderScreen({
@@ -346,7 +347,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
         key: _form,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 24,
+          spacing: 16,
           children: [
             if (previous != null)
               OrderRejectionFeedback(reason: previous.rejectionReason),
@@ -379,7 +380,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                 if (_fileError case final error?) _FormError(message: error),
               ],
             ),
-            _OrderSection(
+            PrintPalSection(
               title: 'Print settings',
               children: [
                 DropdownButtonFormField<PaperSize>(
@@ -415,7 +416,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                 ),
               ],
             ),
-            _OrderSection(
+            PrintPalSection(
               title: 'Pages and copies',
               children: [
                 _OrderOptions<bool>(
@@ -541,7 +542,7 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
   bool _submitting = false;
 
   Future<void> _choosePickup() async {
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     final now = DateTime.now();
     final existing = _pickupField.currentState?.value;
     final initial = existing != null && existing.isAfter(now)
@@ -622,9 +623,9 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
           key: _form,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 24,
+            spacing: 16,
             children: [
-              _OrderSection(
+              PrintPalSection(
                 title: 'Print summary',
                 children: [
                   DecoratedBox(
@@ -677,7 +678,7 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
                     ),
                 ],
               ),
-              _OrderSection(
+              PrintPalSection(
                 title: 'Price breakdown',
                 children: [
                   if (quote.blackAndWhitePages > 0)
@@ -698,7 +699,7 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
                     ),
                 ],
               ),
-              _OrderSection(
+              PrintPalSection(
                 title: 'Contact and pickup',
                 children: [
                   TextFormField(
@@ -805,7 +806,7 @@ class _PdfSelection extends StatelessWidget {
         ? 'Up to $maxMegabytes MB'
         : '$pageCount ${pageCount == 1 ? 'page' : 'pages'}';
     return Material(
-      color: colors.surfaceContainerLow,
+      color: fileName == null ? colors.surface : colors.surfaceContainerLow,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: colors.outlineVariant),
@@ -960,12 +961,14 @@ class _OrderScaffold extends StatelessWidget {
     final colors = theme.colorScheme;
     final total = Text(
       summaryAmount == null ? '—' : _peso(summaryAmount!),
-      style: theme.textTheme.titleLarge?.copyWith(
-        fontWeight: FontWeight.w800,
-        color: colors.onSurface,
+      style: theme.textTheme.headlineSmall,
+    );
+    final label = Text(
+      summaryLabel,
+      style: theme.textTheme.labelLarge?.copyWith(
+        color: colors.onSurfaceVariant,
       ),
     );
-    final label = Text(summaryLabel, style: theme.textTheme.labelLarge);
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       body: SafeArea(
@@ -973,92 +976,56 @@ class _OrderScaffold extends StatelessWidget {
         bottom: false,
         child: SingleChildScrollView(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+          padding: PrintPalLayout.pagePadding,
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 620),
+              constraints: const BoxConstraints(
+                maxWidth: PrintPalLayout.formWidth,
+              ),
               child: child,
             ),
           ),
         ),
       ),
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surface,
-          border: Border(top: BorderSide(color: colors.outlineVariant)),
-        ),
-        child: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-          child: Align(
-            heightFactor: 1,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 620),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final compact =
-                      constraints.maxWidth >= 340 &&
-                      MediaQuery.textScalerOf(context).scale(16) <= 18;
-                  if (compact) {
-                    return Row(
-                      spacing: 16,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [label, total],
-                          ),
-                        ),
-                        Expanded(flex: 2, child: action),
-                      ],
-                    );
-                  }
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 8,
-                    children: [
-                      Row(
-                        spacing: 12,
-                        children: [
-                          Expanded(child: label),
-                          Flexible(child: total),
-                        ],
-                      ),
-                      action,
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
+      bottomNavigationBar: PrintPalActionBar(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final fitsSideBySide =
+                constraints.maxWidth >= 340 &&
+                MediaQuery.textScalerOf(context).scale(16) <= 18;
+            if (fitsSideBySide) {
+              return Row(
+                spacing: 16,
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [label, total],
+                    ),
+                  ),
+                  Expanded(flex: 2, child: action),
+                ],
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                Row(
+                  spacing: 12,
+                  children: [
+                    Expanded(child: label),
+                    Flexible(child: total),
+                  ],
+                ),
+                action,
+              ],
+            );
+          },
         ),
       ),
-    );
-  }
-}
-
-class _OrderSection extends StatelessWidget {
-  const _OrderSection({required this.title, required this.children});
-
-  final String title;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 12,
-      children: [
-        const Divider(height: 1),
-        Semantics(
-          header: true,
-          child: Text(title, style: theme.textTheme.titleLarge),
-        ),
-        ...children,
-      ],
     );
   }
 }
@@ -1084,6 +1051,7 @@ class _OrderOptions<T> extends StatelessWidget {
       Text(label, style: Theme.of(context).textTheme.titleSmall),
       Wrap(
         spacing: 8,
+        runSpacing: 4,
         children: [
           for (final option in options.entries)
             ChoiceChip(

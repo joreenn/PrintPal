@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'order_display.dart';
 import 'order_models.dart';
 import 'order_rejection_reason.dart';
+import 'print_pal_layout.dart';
 
 class RejectedOrdersScreen extends StatefulWidget {
   const RejectedOrdersScreen({
@@ -54,56 +55,65 @@ class _RejectedOrdersScreenState extends State<RejectedOrdersScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Rejected orders')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 740),
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-            itemCount: visible.length + 1,
-            itemBuilder: (context, index) {
-              if (index > 0) {
-                return _RejectedOrderCard(order: visible[index - 1]);
-              }
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 12,
-                  children: [
-                    Text(
-                      'Orders placed ${widget.dateRange}',
-                      style: theme.textTheme.bodyLarge,
-                    ),
-                    if (_reasons.length > 1)
-                      DropdownButtonFormField<OrderRejectionReason>(
-                        initialValue: reason,
-                        isExpanded: true,
-                        itemHeight: null,
-                        decoration: const InputDecoration(labelText: 'Reason'),
-                        items: [
-                          const DropdownMenuItem(child: Text('All reasons')),
-                          for (final value in OrderRejectionReason.values)
-                            if (_reasons.contains(value))
-                              DropdownMenuItem(
-                                value: value,
-                                child: Text(value.label),
-                              ),
-                        ],
-                        onChanged: (value) => setState(() => _reason = value),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: PrintPalLayout.contentWidth,
+            ),
+            child: ListView.builder(
+              padding: PrintPalLayout.pagePadding,
+              itemCount: visible.length + 1,
+              itemBuilder: (context, index) {
+                if (index > 0) {
+                  return _RejectedOrderCard(order: visible[index - 1]);
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 12,
+                    children: [
+                      Text(
+                        'Orders placed ${widget.dateRange}',
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        reason == null
-                            ? '$count ${visible.length == 1 ? 'record' : 'records'}'
-                            : '$count of $total records',
-                        style: theme.textTheme.titleSmall,
+                      if (_reasons.length > 1)
+                        DropdownButtonFormField<OrderRejectionReason>(
+                          initialValue: reason,
+                          isExpanded: true,
+                          itemHeight: null,
+                          decoration: const InputDecoration(
+                            labelText: 'Reason',
+                          ),
+                          items: [
+                            const DropdownMenuItem(child: Text('All reasons')),
+                            for (final value in OrderRejectionReason.values)
+                              if (_reasons.contains(value))
+                                DropdownMenuItem(
+                                  value: value,
+                                  child: Text(value.label),
+                                ),
+                          ],
+                          onChanged: (value) => setState(() => _reason = value),
+                        ),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          reason == null
+                              ? '$count ${visible.length == 1 ? 'record' : 'records'}'
+                              : '$count of $total records',
+                          style: theme.textTheme.titleSmall,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              );
-            },
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -133,6 +143,7 @@ class _RejectedOrderCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final date = order.rejectedAt;
     final reason = order.rejectionReason?.trim();
     return Card(
@@ -176,13 +187,34 @@ class _RejectedOrderCard extends StatelessWidget {
                 'Placed ${formatOrderDateTime(context, order.createdAt, includeYear: true)}',
               ),
             ],
-            const Divider(),
-            Text(
-              OrderRejectionReason.fromFeedback(reason).label,
-              style: theme.textTheme.titleSmall,
-            ),
-            Text(
-              reason == null || reason.isEmpty ? 'No reason recorded.' : reason,
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.errorContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      OrderRejectionReason.fromFeedback(reason).label,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colors.onErrorContainer,
+                      ),
+                    ),
+                    Text(
+                      reason == null || reason.isEmpty
+                          ? 'No reason recorded.'
+                          : reason,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colors.onErrorContainer,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),

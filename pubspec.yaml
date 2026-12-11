@@ -28,3 +28,15 @@ flutter:
   assets:
     - assets/google-g.png
     - assets/printpal-wordmark.png
+    - assets/fonts/DM-Sans-OFL.txt
+  fonts:
+    - family: DM Sans
+      fonts:
+        - asset: assets/fonts/DM-Sans-400.ttf
+          weight: 400
+        - asset: assets/fonts/DM-Sans-500.ttf
+          weight: 500
+        - asset: assets/fonts/DM-Sans-600.ttf
+          weight: 600
+        - asset: assets/fonts/DM-Sans-700.ttf
+          weight: 700

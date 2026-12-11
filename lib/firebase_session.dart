@@ -11,6 +11,7 @@ import 'cloudinary_pdf_service.dart';
 import 'firebase_order_repository.dart';
 import 'firebase_setup.dart';
 import 'form_validation.dart';
+import 'print_pal_layout.dart';
 import 'print_pal_logo.dart';
 
 class FirebaseSession extends StatefulWidget {
@@ -293,15 +294,18 @@ class _AuthPage extends StatelessWidget {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.symmetric(
+              horizontal: PrintPalLayout.gutter,
+              vertical: 32,
+            ),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 424),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const PrintPalLogo(height: 44),
-                  const SizedBox(height: 32),
+                  const PrintPalLogo(height: 36),
+                  const SizedBox(height: 28),
                   if (icon case final leadingIcon?) ...[
                     Align(
                       alignment: AlignmentDirectional.centerStart,
@@ -317,13 +321,13 @@ class _AuthPage extends StatelessWidget {
                   ],
                   Semantics(
                     header: true,
-                    child: Text(title, style: theme.textTheme.headlineMedium),
+                    child: Text(title, style: theme.textTheme.headlineLarge),
                   ),
                   if (description case final copy?) ...[
                     const SizedBox(height: 8),
                     Text(copy, style: theme.textTheme.bodyLarge),
                   ],
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
                   child,
                 ],
               ),
@@ -490,15 +494,22 @@ class _SignInScreenState extends State<_SignInScreen> {
       title: action,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
         children: [
-          _buildEmailForm(action),
-          if (!_registering && widget.signInWithGoogle != null) ...[
-            const SizedBox(height: 8),
-            _buildGoogleButton(),
-          ],
-          const SizedBox(height: 16),
-          const Divider(height: 1),
-          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                children: [
+                  _buildEmailForm(action),
+                  if (!_registering && widget.signInWithGoogle != null)
+                    _buildGoogleButton(),
+                ],
+              ),
+            ),
+          ),
           OverflowBar(
             alignment: MainAxisAlignment.spaceBetween,
             overflowAlignment: OverflowBarAlignment.start,

@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:pdfx/pdfx.dart';
 
+import 'print_pal_layout.dart';
+
 class OrderPdfPreviewButton extends StatelessWidget {
   const OrderPdfPreviewButton({
     super.key,
@@ -210,63 +212,55 @@ class _PdfPreviewState extends State<_PdfPreview> {
           ),
         ],
       ),
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surface,
-          border: Border(top: BorderSide(color: colors.outlineVariant)),
-        ),
-        child: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (count > 1)
-                IconButton(
-                  tooltip: _selectedOnly
-                      ? 'Previous selected page'
-                      : 'Previous page',
-                  onPressed: _ready && index > 0
-                      ? () => _jumpToPage(
-                          _selectedOnly ? pages![index - 1] : _page - 1,
-                        )
-                      : null,
-                  icon: const Icon(Icons.chevron_left),
-                ),
-              Flexible(
-                child: Semantics(
-                  liveRegion: true,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
+      bottomNavigationBar: PrintPalActionBar(
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (count > 1)
+              IconButton(
+                tooltip: _selectedOnly
+                    ? 'Previous selected page'
+                    : 'Previous page',
+                onPressed: _ready && index > 0
+                    ? () => _jumpToPage(
+                        _selectedOnly ? pages![index - 1] : _page - 1,
+                      )
+                    : null,
+                icon: const Icon(Icons.chevron_left),
+              ),
+            Flexible(
+              child: Semantics(
+                liveRegion: true,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Page $_page of $count',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    if (pages != null)
                       Text(
-                        'Page $_page of $count',
+                        pages.contains(_page)
+                            ? 'Selected for print'
+                            : 'Skipped in this order',
                         textAlign: TextAlign.center,
-                        style: theme.textTheme.titleSmall,
                       ),
-                      if (pages != null)
-                        Text(
-                          pages.contains(_page)
-                              ? 'Selected for print'
-                              : 'Skipped in this order',
-                          textAlign: TextAlign.center,
-                        ),
-                    ],
-                  ),
+                  ],
                 ),
               ),
-              if (count > 1)
-                IconButton(
-                  tooltip: _selectedOnly ? 'Next selected page' : 'Next page',
-                  onPressed: _ready && index >= 0 && index < pageLimit - 1
-                      ? () => _jumpToPage(
-                          _selectedOnly ? pages![index + 1] : _page + 1,
-                        )
-                      : null,
-                  icon: const Icon(Icons.chevron_right),
-                ),
-            ],
-          ),
+            ),
+            if (count > 1)
+              IconButton(
+                tooltip: _selectedOnly ? 'Next selected page' : 'Next page',
+                onPressed: _ready && index >= 0 && index < pageLimit - 1
+                    ? () => _jumpToPage(
+                        _selectedOnly ? pages![index + 1] : _page + 1,
+                      )
+                    : null,
+                icon: const Icon(Icons.chevron_right),
+              ),
+          ],
         ),
       ),
     );

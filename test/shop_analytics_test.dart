@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:print_pal/order_display.dart';
 import 'package:print_pal/order_models.dart';
 import 'package:print_pal/order_rejection_reason.dart';
+import 'package:print_pal/print_pal_theme.dart';
 import 'package:print_pal/shop_analytics.dart';
 
 void main() {
@@ -248,8 +249,9 @@ void main() {
 
     await tester.pumpWidget(_screen(orders));
     await _chooseCustomDates(tester, day(-2), today);
-    await tester.scrollUntilVisible(find.text('Rejected'), 170);
-    await tester.tap(find.text('Rejected'));
+    final rejected = find.bySemanticsLabel('Rejected, 3');
+    await tester.scrollUntilVisible(rejected.hitTestable(), 170);
+    await tester.tap(rejected.hitTestable());
     await tester.pumpAndSettle();
     final title = find.text('Rejected orders');
     expect(title, findsOneWidget);
@@ -274,8 +276,12 @@ void main() {
     expect(find.text('Original note.'), findsOneWidget);
     expect(find.text('PP-OUTSIDE5'), findsNothing);
     expect(find.text('PP-DELETED5'), findsNothing);
-    await tester.scrollUntilVisible(find.text('All reasons'), -180);
-    await tester.tap(find.text('All reasons'));
+    final reasonFilter = find.byType(
+      DropdownButtonFormField<OrderRejectionReason>,
+    );
+    await tester.scrollUntilVisible(reasonFilter.hitTestable(), -160);
+    expect(find.text('All reasons'), findsOneWidget);
+    await tester.tap(reasonFilter.hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Unreadable PDF').last);
     await tester.pumpAndSettle();
@@ -319,6 +325,7 @@ Finder _reasonCount(String label, String value) => find.descendant(
 );
 
 Widget _screen(List<PrintOrder> orders, {double scale = 1}) => MaterialApp(
+  theme: printPalTheme(),
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
     child: child!,
