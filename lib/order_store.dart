@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'order_input.dart';
 import 'order_models.dart';
 import 'order_repository.dart';
 
@@ -318,8 +319,12 @@ class OrderStore extends ChangeNotifier {
         (draft.mode == PrintMode.color && colorPages.length != pages.length)) {
       throw const OrderActionException('Check your copies and selected pages.');
     }
-    if (draft.customerName.trim().isEmpty || draft.phone.trim().isEmpty) {
-      throw const OrderActionException('Enter your name and contact number.');
+    final message =
+        validateCustomerName(draft.customerName) ??
+        validateContactNumber(draft.phone) ??
+        validatePrintingInstructions(draft.instructions);
+    if (message != null) {
+      throw OrderActionException(message);
     }
     if (!draft.preferredPickup.isAfter(DateTime.now())) {
       throw const OrderActionException('Choose a future pickup time.');

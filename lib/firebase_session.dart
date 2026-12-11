@@ -10,6 +10,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'cloudinary_pdf_service.dart';
 import 'firebase_order_repository.dart';
 import 'firebase_setup.dart';
+import 'form_validation.dart';
 import 'print_pal_logo.dart';
 
 class FirebaseSession extends StatefulWidget {
@@ -354,6 +355,19 @@ enum _SignInAction { email, google, guest }
 const _staffUsername = 'printpal_admin';
 const _staffEmail = 'printpal-admin@printpal.invalid';
 
+final _emailParts = RegExp(r'^[^@\s.]+(?:\.[^@\s.]+)*@([^@\s]+)$');
+final _domainLabel = RegExp(
+  r'^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$',
+  unicode: true,
+);
+
+bool _isEmailAddress(String value) {
+  final domain = _emailParts.firstMatch(value)?[1];
+  if (domain == null) return false;
+  final labels = domain.split('.');
+  return labels.length > 1 && labels.every(_domainLabel.hasMatch);
+}
+
 class _SignInScreenState extends State<_SignInScreen> {
   var _form = GlobalKey<FormState>();
   final _email = TextEditingController();
@@ -382,9 +396,12 @@ class _SignInScreenState extends State<_SignInScreen> {
     });
   }
 
+  void _clearError(String _) {
+    if (_error != null) setState(() => _error = null);
+  }
+
   Future<void> _submit() async {
-    if (_busy || !_form.currentState!.validate()) return;
-    FocusScope.of(context).unfocus();
+    if (_busy || !validateAndRevealFirstError(_form.currentState!)) return;
     setState(() {
       _pendingAction = _SignInAction.email;
       _error = null;
@@ -533,6 +550,8 @@ class _SignInScreenState extends State<_SignInScreen> {
             ],
             autocorrect: false,
             enableSuggestions: false,
+            autovalidateMode: AutovalidateMode.onUnfocus,
+            onChanged: _clearError,
             decoration: InputDecoration(
               labelText: _registering
                   ? 'Email address'
@@ -548,12 +567,12 @@ class _SignInScreenState extends State<_SignInScreen> {
               if (!_registering && identifier.toLowerCase() == _staffUsername) {
                 return null;
               }
-              if (RegExp(r'^[^@\s]+@[^@\s]+$').hasMatch(identifier)) {
+              if (_isEmailAddress(identifier)) {
                 return null;
               }
               return _registering
-                  ? 'Enter an email address.'
-                  : 'Enter an email address or staff username.';
+                  ? 'Enter a valid email address.'
+                  : 'Enter a valid email address or staff username.';
             },
           ),
           const SizedBox(height: 16),
@@ -564,6 +583,8 @@ class _SignInScreenState extends State<_SignInScreen> {
             enableSuggestions: false,
             autocorrect: false,
             textInputAction: TextInputAction.done,
+            autovalidateMode: AutovalidateMode.onUnfocus,
+            onChanged: _clearError,
             autofillHints: [
               _registering ? AutofillHints.newPassword : AutofillHints.password,
             ],
@@ -583,10 +604,12 @@ class _SignInScreenState extends State<_SignInScreen> {
               ),
             ),
             validator: (value) {
-              if (value == null || value.isEmpty) {
+              if (value == null ||
+                  value.isEmpty ||
+                  (_registering && value.trim().isEmpty)) {
                 return 'Enter a password.';
               }
-              if (_registering && value.length < 6) {
+              if (_registering && value.runes.length < 6) {
                 return 'Use at least 6 characters.';
               }
               return null;

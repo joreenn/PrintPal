@@ -2,7 +2,7 @@ const maxPrintCopies = 9999;
 const maxPrintPages = 10000;
 const maxPrintRate = 999999999;
 const maxPdfBytes = 20 * 1024 * 1024;
-const printCopiesError = 'Enter between 1 and $maxPrintCopies copies.';
+const printCopiesError = 'Enter a whole number from 1 to $maxPrintCopies.';
 const printPagesError = 'Select up to $maxPrintPages pages per order.';
 const pdfSizeError = 'Choose a PDF that is 20 MB or smaller.';
 

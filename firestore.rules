@@ -112,7 +112,8 @@ service cloud.firestore {
         draft.doubleSided is bool && positiveInt(draft.copies) &&
         draft.copies <= 9999 &&
         draft.instructions is string && text(draft.customerName) &&
-        text(draft.phone) && instant(draft.preferredPickup);
+        draft.phone is string && draft.phone.matches('^[ ()-]*([0-9][ ()-]*){11}$') &&
+        instant(draft.preferredPickup);
     }
 
     function validQuote(quote, draft) {

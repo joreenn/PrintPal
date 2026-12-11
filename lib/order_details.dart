@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 
+import 'form_validation.dart';
 import 'order_display.dart';
 import 'order_models.dart';
 import 'order_pdf_preview.dart';
@@ -418,12 +419,7 @@ class _RatesScreenState extends State<RatesScreen> {
   Future<void> _saveRates() async {
     if (_busy) return;
     final form = _formKey.currentState!;
-    if (!form.validate()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Check the rates for each paper size.')),
-      );
-      return;
-    }
+    if (!validateAndRevealFirstError(form)) return;
     form.save();
     setState(() => _busy = true);
     try {
@@ -1167,7 +1163,7 @@ class _RevisionDialogState extends State<_RevisionDialog> {
 
   void _submit() {
     final form = _formKey.currentState!;
-    if (!form.validate()) return;
+    if (!validateAndRevealFirstError(form)) return;
     form.save();
     Navigator.pop(context, (total: _total, reason: _reason));
   }
@@ -1179,6 +1175,7 @@ class _RevisionDialogState extends State<_RevisionDialog> {
       title: const Text('Propose revised total'),
       content: Form(
         key: _formKey,
+        autovalidateMode: AutovalidateMode.onUnfocus,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1248,13 +1245,12 @@ class _RejectDialogState extends State<_RejectDialog> {
   }
 
   Future<void> _submit() async {
-    if (_saving || !_formKey.currentState!.validate()) return;
+    if (_saving || !validateAndRevealFirstError(_formKey.currentState!)) return;
     final details = _details.text.trim();
     final feedback = [
       _reason!.feedback,
       if (details.isNotEmpty) details,
     ].nonNulls.join('\n\n');
-    FocusScope.of(context).unfocus();
     setState(() {
       _saving = true;
       _error = null;
@@ -1283,6 +1279,7 @@ class _RejectDialogState extends State<_RejectDialog> {
         title: const Text('Reject this order?'),
         content: Form(
           key: _formKey,
+          autovalidateMode: AutovalidateMode.onUnfocus,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -1351,6 +1348,7 @@ class _RejectDialogState extends State<_RejectDialog> {
 
 String? _validateAmount(String? text) {
   final digits = text?.trim() ?? '';
+  if (digits.isEmpty) return 'Enter a peso amount.';
   final amount = int.tryParse(digits);
   if (!RegExp(r'^\d+$').hasMatch(digits) ||
       amount == null ||

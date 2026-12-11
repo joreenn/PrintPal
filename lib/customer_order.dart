@@ -3,10 +3,11 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:pdfx/pdfx.dart';
 
+import 'form_validation.dart';
 import 'order_display.dart';
+import 'order_input.dart';
 import 'order_models.dart';
 import 'order_pdf_preview.dart';
 import 'order_store.dart' show OrderActionException;
@@ -216,13 +217,8 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
   }
 
   PrintQuote? _estimate() {
-    final copies = int.tryParse(_copies.text);
-    if (_pdf == null ||
-        copies == null ||
-        copies < 1 ||
-        copies > maxPrintCopies) {
-      return null;
-    }
+    final copies = parseCopyCount(_copies.text);
+    if (_pdf == null || copies == null) return null;
     try {
       final pages = _selectedPages();
       final color = _selectedColorPages(pages);
@@ -271,13 +267,9 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
   }
 
   Future<void> _review() async {
-    FocusScope.of(context).unfocus();
     final pdf = _pdf;
     if (pdf == null) return;
-    if (!_form.currentState!.validate()) {
-      _showValidationMessage(context, 'Check your print settings.');
-      return;
-    }
+    if (!validateAndRevealFirstError(_form.currentState!)) return;
     if (!_customPages && _pageCount > maxPrintPages) {
       _showValidationMessage(context, printPagesError);
       return;
@@ -318,7 +310,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
               copies: quote.copies,
               instructions: _instructions.text.trim(),
               customerName: _name.text.trim(),
-              phone: _phone.text.trim(),
+              phone: contactNumberDigits(_phone.text),
               preferredPickup: pickup,
             ),
             pdf,
@@ -332,7 +324,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
   @override
   Widget build(BuildContext context) {
     final quote = _estimate();
-    final copies = int.tryParse(_copies.text);
+    final copies = parseCopyCount(_copies.text);
     final rate = widget.rates[_paperSize];
     final previous = widget.previousOrder;
     final readOriginal = widget.readOriginalPdf;
@@ -434,6 +426,8 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                       ? null
                       : (value) => setState(() => _customPages = value),
                 ),
+                if (_pdf != null && !_customPages && _pageCount > maxPrintPages)
+                  const _FormError(message: printPagesError),
                 if (_customPages)
                   TextFormField(
                     controller: _pages,
@@ -459,36 +453,22 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                 TextFormField(
                   controller: _copies,
                   keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   autovalidateMode: AutovalidateMode.onUserInteraction,
-                  validator: (value) {
-                    final copies = int.tryParse(value ?? '');
-                    if (copies == null ||
-                        copies < 1 ||
-                        copies > maxPrintCopies) {
-                      return printCopiesError;
-                    }
-                    return null;
-                  },
+                  validator: (value) =>
+                      parseCopyCount(value) == null ? printCopiesError : null,
                   onChanged: (_) => setState(() {}),
                   textAlign: TextAlign.center,
                   decoration: InputDecoration(
                     labelText: 'Copies',
                     prefixIcon: IconButton(
-                      onPressed:
-                          copies != null &&
-                              copies > 1 &&
-                              copies <= maxPrintCopies
+                      onPressed: copies != null && copies > 1
                           ? () => _changeCopies(copies - 1)
                           : null,
                       tooltip: 'One fewer copy',
                       icon: const Icon(Icons.remove_rounded),
                     ),
                     suffixIcon: IconButton(
-                      onPressed:
-                          copies != null &&
-                              copies >= 1 &&
-                              copies < maxPrintCopies
+                      onPressed: copies != null && copies < maxPrintCopies
                           ? () => _changeCopies(copies + 1)
                           : null,
                       tooltip: 'One more copy',
@@ -500,6 +480,8 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
                   controller: _instructions,
                   minLines: 2,
                   maxLines: 4,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  validator: validatePrintingInstructions,
                   decoration: const InputDecoration(
                     labelText: 'Printing instructions (optional)',
                     alignLabelWithHint: true,
@@ -555,7 +537,6 @@ class _ReviewOrderScreen extends StatefulWidget {
 
 class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
   final _form = GlobalKey<FormState>();
-  final _contact = GlobalKey();
   final _pickupField = GlobalKey<FormFieldState<DateTime>>();
   bool _submitting = false;
 
@@ -590,22 +571,10 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
   }
 
   Future<void> _placeOrder() async {
-    if (_submitting) return;
-    if (!_form.currentState!.validate()) {
-      FocusScope.of(context).unfocus();
-      if (_contact.currentContext case final contact?) {
-        await Scrollable.ensureVisible(
-          contact,
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic,
-        );
-      }
+    if (_submitting || !validateAndRevealFirstError(_form.currentState!)) {
       return;
     }
     final pickup = _pickupField.currentState!.value!;
-    FocusScope.of(context).unfocus();
     setState(() => _submitting = true);
     try {
       final id = await widget.onSubmit(pickup);
@@ -730,7 +699,6 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
                 ],
               ),
               _OrderSection(
-                key: _contact,
                 title: 'Contact and pickup',
                 children: [
                   TextFormField(
@@ -742,19 +710,22 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Customer name',
                     ),
-                    validator: (value) => (value ?? '').trim().isEmpty
-                        ? 'Enter your name.'
-                        : null,
+                    autovalidateMode: AutovalidateMode.onUnfocus,
+                    validator: validateCustomerName,
                   ),
                   TextFormField(
                     enabled: !_submitting,
                     controller: widget.phone,
                     keyboardType: TextInputType.phone,
-                    autofillHints: const [AutofillHints.telephoneNumber],
+                    autofillHints: const [
+                      AutofillHints.telephoneNumberNational,
+                    ],
                     decoration: const InputDecoration(
                       labelText: 'Contact number',
+                      hintText: '09123456789',
                     ),
-                    validator: _validatePhone,
+                    autovalidateMode: AutovalidateMode.onUnfocus,
+                    validator: validateContactNumber,
                   ),
                   FormField<DateTime>(
                     key: _pickupField,
@@ -1069,7 +1040,7 @@ class _OrderScaffold extends StatelessWidget {
 }
 
 class _OrderSection extends StatelessWidget {
-  const _OrderSection({super.key, required this.title, required this.children});
+  const _OrderSection({required this.title, required this.children});
 
   final String title;
   final List<Widget> children;
@@ -1211,18 +1182,6 @@ List<int> _parsePageRanges(String text, int pageCount) {
     }
   }
   return pages.toList()..sort();
-}
-
-String? _validatePhone(String? value) {
-  final phone = (value ?? '').trim();
-  if (phone.isEmpty) return 'Enter your contact number.';
-  final digits = phone.replaceAll(RegExp(r'\D'), '');
-  if (!RegExp(r'^\+?[\d ()-]+$').hasMatch(phone) ||
-      digits.length < 7 ||
-      digits.length > 15) {
-    return 'Enter a valid contact number.';
-  }
-  return null;
 }
 
 String _peso(int value) => '₱$value';

@@ -101,6 +101,7 @@ class PrintPalApp extends StatelessWidget {
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
+          errorMaxLines: 3,
           fillColor: colors.surface,
           border: fieldBorder,
           enabledBorder: fieldBorder,
