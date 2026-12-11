@@ -1,5 +1,16 @@
 import 'package:flutter/material.dart';
 
+abstract final class PrintPalGradients {
+  static const oceanHeader = LinearGradient(
+    stops: [0, 0.54, 1],
+    colors: [Color(0xFF112B42), Color(0xFF11546A), Color(0xFF00665D)],
+  );
+
+  static const primaryAction = LinearGradient(
+    colors: [Color(0xFF005D55), Color(0xFF096A60)],
+  );
+}
+
 ThemeData printPalTheme() {
   const canvas = Color(0xFFF4F7F9);
   const deepTeal = Color(0xFF00645B);

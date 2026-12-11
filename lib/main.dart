@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'cloudinary_pdf_service.dart';
@@ -318,6 +319,10 @@ class _HomeState extends State<_Home> {
       final width = MediaQuery.sizeOf(context).width;
       final hasNavigation = !widget.isGuest && tabs.isNotEmpty;
       final useRail = hasNavigation && width >= 900;
+      final detachedHeading =
+          width > PrintPalLayout.contentWidth ||
+          MediaQuery.paddingOf(context).horizontal > 0;
+      final overlapOrders = !_isStaff && !detachedHeading;
       final showNewOrder =
           !_isStaff &&
           (!widget.isGuest ||
@@ -355,39 +360,91 @@ class _HomeState extends State<_Home> {
             maxWidth: PrintPalLayout.contentWidth,
           ),
           child: _tab == _HomeTab.analytics
-              ? ShopAnalytics(orders: orders, syncNotice: syncNotice)
-              : ListView.builder(
+              ? ShopAnalytics(
+                  orders: orders,
+                  syncNotice: syncNotice,
+                  detachedHeading: detachedHeading,
+                )
+              : CustomScrollView(
                   key: PageStorageKey(widget.isGuest ? 'guest' : _tab.name),
-                  padding: PrintPalLayout.pagePadding,
+                  paintOrder: SliverPaintOrder.lastIsTop,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
-                  itemCount: widget.isGuest || visible.isEmpty
-                      ? 2
-                      : visible.length + 1,
-                  itemBuilder: (context, index) {
-                    if (index == 0) {
-                      return _buildIntro(context, orders, now, syncNotice);
-                    }
-                    if (visible.isEmpty) return _buildEmpty(context);
-                    final order = visible[index - 1];
-                    return _OrderTile(
-                      key: ValueKey(order.id),
-                      order: order,
-                      isStaff: _isStaff,
-                      onTap: () => Navigator.of(
-                        context,
-                      ).push<void>(_detailsRoute(order.id, isStaff: _isStaff)),
-                      onReorder: !_isStaff && order.canReorder
-                          ? () => _reorder(order)
-                          : null,
-                    );
-                  },
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: PrintPalPageHeading(
+                        title: widget.isGuest ? 'Guest order' : _tab.label,
+                        detached: detachedHeading,
+                        overlapContent: overlapOrders,
+                        action: _isStaff
+                            ? TextButton.icon(
+                                onPressed: _openRates,
+                                style: TextButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                ),
+                                icon: const Icon(
+                                  Icons.price_change_outlined,
+                                  size: 19,
+                                ),
+                                label: const Text('Edit rates'),
+                              )
+                            : null,
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: overlapOrders
+                          ? PrintPalLayout.pagePadding.copyWith(top: 0)
+                          : PrintPalLayout.pagePadding,
+                      sliver: SliverList.builder(
+                        itemCount: widget.isGuest || visible.isEmpty
+                            ? 2
+                            : visible.length + 1,
+                        itemBuilder: (context, index) {
+                          if (index == 0) {
+                            return _buildIntro(
+                              context,
+                              orders,
+                              now,
+                              syncNotice,
+                            );
+                          }
+                          if (visible.isEmpty) return _buildEmpty(context);
+                          final order = visible[index - 1];
+                          return _OrderTile(
+                            key: ValueKey(order.id),
+                            order: order,
+                            isStaff: _isStaff,
+                            onTap: () => Navigator.of(context).push<void>(
+                              _detailsRoute(order.id, isStaff: _isStaff),
+                            ),
+                            onReorder: !_isStaff && order.canReorder
+                                ? () => _reorder(order)
+                                : null,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 ),
         ),
       );
       return Scaffold(
         appBar: AppBar(
           titleSpacing: PrintPalLayout.gutter,
+          backgroundColor: PrintPalGradients.oceanHeader.colors.first,
+          foregroundColor: Colors.white,
+          systemOverlayStyle: const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+          ),
+          flexibleSpace: const SizedBox.expand(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: PrintPalGradients.oceanHeader,
+              ),
+            ),
+          ),
           actions: [
             if (widget.signOut != null)
               IconButton(
@@ -397,7 +454,7 @@ class _HomeState extends State<_Home> {
               ),
             if (widget.signOut != null) const SizedBox(width: 8),
           ],
-          title: const PrintPalLogo(height: 28),
+          title: const PrintPalLogo(height: 28, onDark: true),
         ),
         bottomNavigationBar: showNewOrder
             ? Column(
@@ -454,18 +511,7 @@ class _HomeState extends State<_Home> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (syncNotice != null) ...[syncNotice, const SizedBox(height: 16)],
-        if (_isStaff)
-          _buildShopHeader(context, orders, now)
-        else ...[
-          Semantics(
-            header: true,
-            child: Text(
-              widget.isGuest ? 'Guest order' : 'My orders',
-              style: Theme.of(context).textTheme.headlineLarge,
-            ),
-          ),
-          const SizedBox(height: 20),
-        ],
+        if (_isStaff) _buildShopFilters(context, orders, now),
       ],
     );
   }
@@ -513,7 +559,7 @@ class _HomeState extends State<_Home> {
     return replace == true;
   }
 
-  Widget _buildShopHeader(
+  Widget _buildShopFilters(
     BuildContext context,
     List<PrintOrder> orders,
     DateTime now,
@@ -525,23 +571,6 @@ class _HomeState extends State<_Home> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            children: [
-              Semantics(
-                header: true,
-                child: Text('Shop queue', style: theme.textTheme.headlineLarge),
-              ),
-              TextButton.icon(
-                onPressed: _openRates,
-                icon: const Icon(Icons.price_change_outlined, size: 19),
-                label: const Text('Edit rates'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
           Semantics(
             container: true,
             child: TextField(
@@ -660,7 +689,11 @@ class _NewOrderAction extends StatelessWidget {
     const label = Text('New print order');
     return secondary
         ? OutlinedButton.icon(onPressed: onPressed, icon: icon, label: label)
-        : FilledButton.icon(onPressed: onPressed, icon: icon, label: label);
+        : PrintPalPrimaryButton.icon(
+            onPressed: onPressed,
+            icon: icon,
+            label: label,
+          );
   }
 }
 

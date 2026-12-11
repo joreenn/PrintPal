@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
 class PrintPalLogo extends StatelessWidget {
-  const PrintPalLogo({super.key, required this.height});
+  const PrintPalLogo({super.key, required this.height, this.onDark = false});
 
   final double height;
+  final bool onDark;
 
   @override
   Widget build(BuildContext context) => Align(
@@ -13,6 +14,8 @@ class PrintPalLogo extends StatelessWidget {
       'assets/printpal-wordmark.png',
       height: height,
       fit: BoxFit.contain,
+      color: onDark ? Colors.white : null,
+      colorBlendMode: BlendMode.srcIn,
       semanticLabel: 'PrintPal',
     ),
   );

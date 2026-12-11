@@ -34,8 +34,10 @@ void main() {
     await tester.tap(find.text('Payments'));
     await tester.pumpAndSettle();
     expect(find.text('Paid totals by order date'), findsOneWidget);
-    await tester.ensureVisible(find.text('Daily breakdown'));
-    await tester.tap(find.text('Daily breakdown'));
+    final breakdown = find.text('Daily breakdown');
+    await tester.scrollUntilVisible(breakdown.hitTestable(), 150);
+    await tester.pumpAndSettle();
+    await tester.tap(breakdown.hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('₱15'), findsOneWidget);
     expect(find.text('₱4'), findsOneWidget);

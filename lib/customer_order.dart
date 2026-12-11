@@ -337,7 +337,7 @@ class _NewPrintOrderScreenState extends State<NewPrintOrderScreen> {
       title: _isReorder ? 'Fix and reorder' : 'New print order',
       summaryLabel: 'Estimated total',
       summaryAmount: quote?.total,
-      action: FilledButton.icon(
+      action: PrintPalPrimaryButton.icon(
         onPressed: _selectingFile || _pdf == null ? null : _review,
         label: const Text('Review order'),
         icon: const Icon(Icons.arrow_forward_rounded),
@@ -609,7 +609,7 @@ class _ReviewOrderScreenState extends State<_ReviewOrderScreen> {
         title: 'Review order',
         summaryLabel: 'Estimated total',
         summaryAmount: quote.total,
-        action: FilledButton.icon(
+        action: PrintPalPrimaryButton.icon(
           onPressed: _submitting ? null : _placeOrder,
           icon: _submitting
               ? const SizedBox.square(

@@ -8,10 +8,16 @@ import 'print_pal_layout.dart';
 import 'rejected_orders.dart';
 
 class ShopAnalytics extends StatefulWidget {
-  const ShopAnalytics({super.key, required this.orders, this.syncNotice});
+  const ShopAnalytics({
+    super.key,
+    required this.orders,
+    this.syncNotice,
+    this.detachedHeading = true,
+  });
 
   final List<PrintOrder> orders;
   final Widget? syncNotice;
+  final bool detachedHeading;
 
   @override
   State<ShopAnalytics> createState() => _ShopAnalyticsState();
@@ -166,102 +172,108 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
         ? labels.formatShortDate
         : labels.formatShortMonthDay;
 
-    return ListView(
-      padding: PrintPalLayout.pagePadding,
-      children: [
-        if (widget.syncNotice case final notice?) ...[
-          notice,
-          const SizedBox(height: 16),
-        ],
-        Semantics(
-          header: true,
-          child: Text('Analytics', style: theme.textTheme.headlineLarge),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          _formatRange(range.start, range.end, dateFormat),
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
+    final sections = <Widget>[
+      if (widget.syncNotice case final notice?) ...[
+        notice,
         const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
+      ],
+      Text(
+        _formatRange(range.start, range.end, dateFormat),
+        style: theme.textTheme.bodyLarge?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+      const SizedBox(height: 16),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          for (final period in _Period.values)
+            ChoiceChip(
+              label: Text(period.label),
+              selected: _period == period,
+              materialTapTargetSize: MaterialTapTargetSize.padded,
+              onSelected: (_) => _selectPeriod(period),
+            ),
+        ],
+      ),
+      const SizedBox(height: 20),
+      _Summary(totals: totals),
+      const SizedBox(height: 16),
+      if (totals.received == 0)
+        PrintPalSection(
+          title: 'No orders in this period',
           children: [
-            for (final period in _Period.values)
-              ChoiceChip(
-                label: Text(period.label),
-                selected: _period == period,
-                materialTapTargetSize: MaterialTapTargetSize.padded,
-                onSelected: (_) => _selectPeriod(period),
-              ),
+            Text(
+              widget.orders.isEmpty
+                  ? 'Orders will appear here once they are placed.'
+                  : 'Choose another date range.',
+            ),
+          ],
+        )
+      else ...[
+        PrintPalSection(
+          title: _metric.heading(daily: totals.daysPerBar == 1),
+          children: [
+            SegmentedButton<_Metric>(
+              segments: [
+                for (final metric in _Metric.values)
+                  ButtonSegment(value: metric, label: Text(metric.label)),
+              ],
+              selected: {_metric},
+              onSelectionChanged: (selected) =>
+                  setState(() => _metric = selected.single),
+              showSelectedIcon: false,
+              expandedInsets: EdgeInsets.zero,
+              style: _segmentStyle,
+            ),
+            _ActivityChart(
+              buckets: totals.activity,
+              daysPerBar: totals.daysPerBar,
+              metric: _metric,
+            ),
           ],
         ),
-        const SizedBox(height: 20),
-        _Summary(totals: totals),
         const SizedBox(height: 16),
-        if (totals.received == 0)
-          PrintPalSection(
-            title: 'No orders in this period',
-            children: [
-              Text(
-                widget.orders.isEmpty
-                    ? 'Orders will appear here once they are placed.'
-                    : 'Choose another date range.',
-              ),
-            ],
-          )
-        else ...[
-          PrintPalSection(
-            title: _metric.heading(daily: totals.daysPerBar == 1),
-            children: [
-              SegmentedButton<_Metric>(
-                segments: [
-                  for (final metric in _Metric.values)
-                    ButtonSegment(value: metric, label: Text(metric.label)),
-                ],
-                selected: {_metric},
-                onSelectionChanged: (selected) =>
-                    setState(() => _metric = selected.single),
-                showSelectedIcon: false,
-                expandedInsets: EdgeInsets.zero,
-                style: _segmentStyle,
-              ),
-              _ActivityChart(
-                buckets: totals.activity,
-                daysPerBar: totals.daysPerBar,
-                metric: _metric,
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          PrintPalSection(
-            title: 'Order status',
-            children: [
-              _StatusChart(
-                totals: totals,
-                onOpenRejected: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) => RejectedOrdersScreen(
-                      orders: totals.rejectedOrders,
-                      dateRange: _formatRange(
-                        range.start,
-                        range.end,
-                        labels.formatShortDate,
-                      ),
+        PrintPalSection(
+          title: 'Order status',
+          children: [
+            _StatusChart(
+              totals: totals,
+              onOpenRejected: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => RejectedOrdersScreen(
+                    orders: totals.rejectedOrders,
+                    dateRange: _formatRange(
+                      range.start,
+                      range.end,
+                      labels.formatShortDate,
                     ),
                   ),
                 ),
               ),
-            ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        PrintPalSection(
+          title: 'Rejection reasons',
+          children: [_RejectionChart(totals: totals)],
+        ),
+      ],
+    ];
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: PrintPalPageHeading(
+            title: 'Analytics',
+            detached: widget.detachedHeading,
           ),
-          const SizedBox(height: 16),
-          PrintPalSection(
-            title: 'Rejection reasons',
-            children: [_RejectionChart(totals: totals)],
-          ),
-        ],
+        ),
+        SliverPadding(
+          padding: PrintPalLayout.pagePadding,
+          sliver: SliverList.list(children: sections),
+        ),
       ],
     );
   }

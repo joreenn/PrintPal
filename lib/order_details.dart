@@ -214,7 +214,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           reorder != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
-                          child: FilledButton.icon(
+                          child: PrintPalPrimaryButton.icon(
                             onPressed: () => reorder(order),
                             icon: const Icon(Icons.refresh),
                             label: const Text('Fix and reorder'),
@@ -331,12 +331,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         order.status == OrderStatus.pending ||
         order.status == OrderStatus.accepted;
     final primaryAction = switch (order.status) {
-      OrderStatus.pending => FilledButton.icon(
+      OrderStatus.pending => PrintPalPrimaryButton.icon(
         onPressed: _busy ? null : () => _confirmPickup(order),
         icon: const Icon(Icons.event_available_outlined),
         label: const Text('Confirm pickup and accept'),
       ),
-      OrderStatus.accepted => FilledButton.icon(
+      OrderStatus.accepted => PrintPalPrimaryButton.icon(
         onPressed: _busy || awaitingApproval
             ? null
             : () => _run(
@@ -348,7 +348,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         icon: const Icon(Icons.print_outlined),
         label: const Text('Start printing'),
       ),
-      OrderStatus.printing => FilledButton.icon(
+      OrderStatus.printing => PrintPalPrimaryButton.icon(
         onPressed: _busy
             ? null
             : () => _run(
@@ -360,7 +360,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         icon: const Icon(Icons.inventory_2_outlined),
         label: const Text('Mark ready for pickup'),
       ),
-      OrderStatus.readyForPickup => FilledButton.icon(
+      OrderStatus.readyForPickup => PrintPalPrimaryButton.icon(
         onPressed: _busy
             ? null
             : () => _run(() => widget.store.complete(order.id)),
@@ -453,7 +453,7 @@ class _RatesScreenState extends State<RatesScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Print rates')),
       bottomNavigationBar: PrintPalActionBar(
-        child: FilledButton.icon(
+        child: PrintPalPrimaryButton.icon(
           onPressed: _busy ? null : _saveRates,
           icon: const Icon(Icons.check),
           label: Text(_busy ? 'Saving rates…' : 'Save rates'),
@@ -669,7 +669,7 @@ class _RevisionCard extends StatelessWidget {
         if (order.revisionReason case final reason?)
           _Detail(label: 'Reason', value: reason),
         if (approve != null)
-          FilledButton.icon(
+          PrintPalPrimaryButton.icon(
             onPressed: approve,
             icon: const Icon(Icons.check),
             label: Text('Approve ${_pesos(order.total)}'),

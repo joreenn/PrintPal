@@ -632,8 +632,7 @@ class _SignInScreenState extends State<_SignInScreen> {
             _AuthNotice(message: error, isError: true),
           ],
           const SizedBox(height: 16),
-          FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+          PrintPalPrimaryButton(
             onPressed: _busy ? null : _submit,
             child: _pendingAction == _SignInAction.email
                 ? _AuthButtonProgress(
@@ -850,8 +849,7 @@ class _VerifyEmailScreenState extends State<_VerifyEmailScreen> {
           const LinearProgressIndicator(semanticsLabel: 'Checking account'),
           const SizedBox(height: 12),
         ],
-        FilledButton(
-          style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+        PrintPalPrimaryButton(
           onPressed: _busy ? null : _checkEmail,
           child: const Text("I've verified my email"),
         ),
