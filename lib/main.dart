@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,11 +8,13 @@ import 'package:path_provider/path_provider.dart';
 
 import 'cloudinary_pdf_service.dart';
 import 'customer_order.dart';
+import 'customer_order_notifications.dart';
 import 'firebase_session.dart';
 import 'firebase_setup.dart';
 import 'order_details.dart';
 import 'order_display.dart';
 import 'order_models.dart';
+import 'order_notification.dart';
 import 'order_repository.dart';
 import 'order_store.dart';
 import 'print_pal_layout.dart';
@@ -216,6 +219,7 @@ class _Home extends StatefulWidget {
 }
 
 class _HomeState extends State<_Home> {
+  CustomerOrderNotifications? _notifications;
   _HomeTab? _selection;
   _HomeTab get _tab => switch (widget.staffRole) {
     true =>
@@ -229,9 +233,56 @@ class _HomeState extends State<_Home> {
   bool get _searching => _orderSearch.text.trim().isNotEmpty;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.staffRole != false ||
+        !Platform.isAndroid ||
+        cloudinaryServiceUri == null) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+      _notifications = CustomerOrderNotifications(
+        ownerId: user.uid,
+        onOpened: _openNotificationOrder,
+        onForeground: _showOrderNotification,
+      )..start();
+    });
+  }
+
+  @override
   void dispose() {
+    _notifications?.dispose();
     _orderSearch.dispose();
     super.dispose();
+  }
+
+  void _openNotificationOrder(OrderNotification notice) {
+    if (!mounted) return;
+    if (widget.store.order(notice.orderId) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This order is no longer available.')),
+      );
+      return;
+    }
+    Navigator.of(
+      context,
+    ).push<void>(_detailsRoute(notice.orderId, isStaff: false));
+  }
+
+  void _showOrderNotification(OrderNotification notice) {
+    if (!mounted || widget.store.order(notice.orderId) == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(notice.kind.message),
+        action: SnackBarAction(
+          label: 'View order',
+          onPressed: () => _openNotificationOrder(notice),
+        ),
+      ),
+    );
   }
 
   Future<void> _newOrder({PrintOrder? previousOrder}) async {
@@ -286,11 +337,20 @@ class _HomeState extends State<_Home> {
   Future<void> _leaveSession() async {
     final signOut = widget.signOut;
     if (signOut == null) return;
+    Future<void> leave() async {
+      await _notifications?.suspendForSignOut();
+      try {
+        await signOut();
+      } finally {
+        _notifications?.resumeIfSignedIn();
+      }
+    }
+
     if (widget.isGuest && widget.store.orders.isNotEmpty) {
-      await _confirmGuestExit(context, signOut);
+      await _confirmGuestExit(context, leave);
       return;
     }
-    await signOut();
+    await leave();
   }
 
   @override

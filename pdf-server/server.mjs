@@ -6,6 +6,8 @@ import { v2 as cloudinary } from 'cloudinary';
 import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
+import { getMessaging } from 'firebase-admin/messaging';
+import { scheduleOrderNotifications } from './order-notifications.mjs';
 
 const { FIREBASE_PROJECT_ID, CLOUDINARY_URL } = process.env;
 if (!FIREBASE_PROJECT_ID || !CLOUDINARY_URL) {
@@ -272,4 +274,7 @@ const host = process.env.HOST || '127.0.0.1';
 server.listen(port, host, () => {
   console.log(`PrintPal PDF server listening on ${host}:${port}`);
   void scheduleReconciliation();
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    void scheduleOrderNotifications(db, getMessaging(app));
+  }
 });

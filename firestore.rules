@@ -39,6 +39,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/payments/$(id);
     }
 
+    function notificationPath(id) {
+      return /databases/$(database)/documents/orderNotifications/$(id);
+    }
+
     function guestTracks(id) {
       let path = guestOrderPath(request.auth.uid);
       return exists(path) && get(path).data.orderId == id;
@@ -211,17 +215,46 @@ service cloud.firestore {
         );
     }
 
+    function linksNotification(orderId, id) {
+      return id is string && id.matches('[a-zA-Z0-9]{20}') &&
+        !exists(notificationPath(id)) &&
+        getAfter(notificationPath(id)).data.orderId == orderId;
+    }
+
+    function validNotification(id, notice) {
+      let path = orderPath(notice.orderId);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return notice.keys().hasOnly([
+          'orderId', 'ownerId', 'kind', 'value', 'createdAt', 'sendAfter'
+        ]) &&
+        id.matches('[a-zA-Z0-9]{20}') && validOrderId(notice.orderId) &&
+        notice.ownerId == before.ownerId && after.notificationId == id &&
+        before.get('notificationId', '') != id &&
+        notice.createdAt == request.time && notice.sendAfter == request.time && (
+          (notice.kind == 'readyForPickup' && notice.value == null &&
+            before.status == 'printing' && after.status == 'readyForPickup') ||
+          (notice.kind == 'priceApproval' && canRevise(before) &&
+            after.revisionApproved == false && after.revisedTotal != before.revisedTotal &&
+            notice.value == after.revisedTotal) ||
+          (notice.kind == 'pickupChanged' && before.status == 'pending' &&
+            after.status == 'accepted' && after.confirmedPickup != before.draft.preferredPickup &&
+            notice.value == after.confirmedPickup)
+        );
+    }
+
     function staffUpdate(id, before, after, changed) {
-      return staff() && before.get('deleting', false) == false && (
+      return staff() && before.get('deleting', false) == false &&
+        (!changed.hasAny(['notificationId']) || linksNotification(id, after.notificationId)) && (
         (terminal(before) && after.deleting == true &&
           changed.hasOnly(['deleting']) &&
           (!paidOrder(before) || existsAfter(paymentPath(id)))) ||
         (canRevise(before) && positiveInt(after.revisedTotal) &&
           after.revisedTotal != before.revisedTotal && text(after.revisionReason) &&
           after.revisionApproved == false &&
-          changed.hasOnly(['revisedTotal', 'revisionReason', 'revisionApproved'])) ||
+          changed.hasOnly(['revisedTotal', 'revisionReason', 'revisionApproved', 'notificationId'])) ||
         (before.status == 'pending' && after.status == 'accepted' &&
-          instant(after.confirmedPickup) && changed.hasOnly(['status', 'confirmedPickup'])) ||
+          instant(after.confirmedPickup) && changed.hasOnly(['status', 'confirmedPickup', 'notificationId'])) ||
         (before.status == 'pending' && after.status == 'rejected' &&
           text(after.rejectionReason) &&
           changed.hasOnly(['status', 'rejectionReason', 'rejectedAt']) &&
@@ -230,7 +263,7 @@ service cloud.firestore {
           (before.revisedTotal == null || before.revisionApproved == true) &&
           changed.hasOnly(['status'])) ||
         (before.status == 'printing' && after.status == 'readyForPickup' &&
-          changed.hasOnly(['status'])) ||
+          changed.hasOnly(['status', 'notificationId'])) ||
         (before.status == 'readyForPickup' && after.status == 'completed' &&
           after.paid == true && changed.hasOnly(['status', 'paid', 'paymentRecorded']) &&
           paymentOnCompletion(id, after, changed))
@@ -256,6 +289,20 @@ service cloud.firestore {
       allow read: if staff();
       allow create: if staff() && validOrderId(id) &&
         validPayment(id, request.resource.data);
+    }
+
+    match /orderNotifications/{id} {
+      allow create: if staff() && validNotification(id, request.resource.data);
+    }
+
+    match /notificationDevices/{installationId} {
+      // Each Firebase Installation ID is registered to one account at a time.
+      allow create, update: if signedIn() && !staff() &&
+        installationId.matches('[a-zA-Z0-9_-]{22}') &&
+        request.resource.data.keys().hasOnly(['ownerId', 'updatedAt']) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
     }
 
     match /guestOrders/{uid} {

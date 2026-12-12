@@ -1,13 +1,25 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val firebaseDefines = providers.gradleProperty("dart-defines").orNull.orEmpty()
+    .split(",")
+    .filter { it.isNotEmpty() }
+    .map { Base64.getDecoder().decode(it).toString(Charsets.UTF_8) }
+    .associate { it.substringBefore("=") to it.substringAfter("=", "") }
+
 android {
     namespace = "com.printpal.print_pal"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+
+    buildFeatures {
+        resValues = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -27,6 +39,21 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        if (firebaseDefines["PRINTPAL_FIREBASE_EMULATOR"] != "true" &&
+            !firebaseDefines["FIREBASE_APP_ID"].isNullOrEmpty()) {
+            // Android can initialize Firebase before Dart handles a notification tap.
+            mapOf(
+                "FIREBASE_APP_ID" to "google_app_id",
+                "FIREBASE_API_KEY" to "google_api_key",
+                "FIREBASE_PROJECT_ID" to "project_id",
+                "FIREBASE_MESSAGING_SENDER_ID" to "gcm_defaultSenderId",
+                "FIREBASE_STORAGE_BUCKET" to "google_storage_bucket",
+            ).forEach { (define, resource) ->
+                firebaseDefines[define]?.takeIf { it.isNotBlank() }?.let {
+                    resValue("string", resource, it)
+                }
+            }
+        }
     }
 
     buildTypes {

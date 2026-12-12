@@ -64,6 +64,12 @@ Create a customer account and place an order with a test PDF. The online Firebas
 
 To run on phones outside your laptop, host the PDF server at an HTTPS origin and set `PRINTPAL_PDF_SERVICE_URL` to that origin. If your project also has older Firebase Storage orders, add their bucket as `FIREBASE_STORAGE_BUCKET` to keep opening those PDFs.
 
+### Android pickup notifications
+
+Hosted Firebase builds configured with the Cloudinary PDF service can notify customers about ready orders, price revisions awaiting approval, and pickup confirmations that use a different time from the customer's request. A notification opens the corresponding order for its owner. Guests can receive updates for their current order.
+
+Deploy the updated Firestore rules, restart the updated PDF server, and use the updated APK on the staff and customer devices. The server delivers queued updates using Firebase Cloud Messaging with its existing Firebase Admin credentials. The customer should allow notifications when prompted on Android. See [Firebase Cloud Messaging setup](https://firebase.google.com/docs/cloud-messaging/flutter/get-started).
+
 ## Use hosted Firebase with Firebase Storage
 
 1. In the [Firebase console](https://console.firebase.google.com/), register Android package `com.printpal.print_pal` and download its `google-services.json`. Enable Email/Password sign-in, create the default Firestore database, and set up the default Storage bucket. Hosted Cloud Storage requires the [Blaze plan](https://firebase.google.com/docs/storage/flutter/start#before_you_begin).

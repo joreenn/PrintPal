@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'cloudinary_pdf_service.dart';
 import 'order_models.dart';
+import 'order_notification.dart';
 import 'order_repository.dart';
 import 'order_store.dart' show OrderActionException;
 
@@ -308,6 +309,19 @@ class FirebaseOrderRepository implements OrderBackend {
     if (current.status == OrderStatus.pending &&
         updated.status == OrderStatus.rejected) {
       updates['rejectedAt'] = FieldValue.serverTimestamp();
+    }
+    if (OrderNotificationKind.forChange(current, updated) case final kind?
+        when _cloudinary != null) {
+      final notification = _firestore.collection('orderNotifications').doc();
+      transaction.set(notification, {
+        'orderId': id,
+        'ownerId': data['ownerId'],
+        'kind': kind.name,
+        'value': kind.valueFor(updated),
+        'createdAt': FieldValue.serverTimestamp(),
+        'sendAfter': FieldValue.serverTimestamp(),
+      });
+      updates['notificationId'] = notification.id;
     }
     transaction.update(document, updates);
     // The payments listener provides the server-confirmed collection time.
