@@ -36,6 +36,9 @@ class FirebaseOrderRepository implements OrderBackend {
   CollectionReference<Map<String, dynamic>> get _orders =>
       _firestore.collection('orders');
 
+  CollectionReference<Map<String, dynamic>> get _payments =>
+      _firestore.collection('payments');
+
   Query<Map<String, dynamic>> get _visibleOrders =>
       _isStaff ? _orders : _orders.where('ownerId', isEqualTo: _uid);
 
@@ -55,9 +58,16 @@ class FirebaseOrderRepository implements OrderBackend {
 
   @override
   Future<OrderData> load() async {
-    final (orders, rates) = await (_loadOrders(), _rates.get()).wait;
-    return (orders: orders, rates: _decodeRates(rates));
+    final (orders, rates, payments) = await (
+      _loadOrders(),
+      _rates.get(),
+      _loadPayments(),
+    ).wait;
+    return (orders: orders, rates: _decodeRates(rates), payments: payments);
   }
+
+  Future<List<PaymentRecord>> _loadPayments() async =>
+      _isStaff ? _decodePayments(await _payments.get()) : const [];
 
   Future<List<PrintOrder>> _loadOrders() async {
     if (!_isGuest) return _decodeOrders(await _visibleOrders.get());
@@ -143,12 +153,20 @@ class FirebaseOrderRepository implements OrderBackend {
   Stream<OrderData> watch() => Stream.multi((controller) {
     List<PrintOrder>? orders;
     RateTable? rates;
+    List<PaymentRecord>? payments = _isStaff ? null : const [];
 
     void emit() {
       final currentOrders = orders;
       final currentRates = rates;
-      if (currentOrders != null && currentRates != null) {
-        controller.add((orders: currentOrders, rates: currentRates));
+      final currentPayments = payments;
+      if (currentOrders != null &&
+          currentRates != null &&
+          currentPayments != null) {
+        controller.add((
+          orders: currentOrders,
+          rates: currentRates,
+          payments: currentPayments,
+        ));
       }
     }
 
@@ -175,8 +193,27 @@ class FirebaseOrderRepository implements OrderBackend {
             controller.addError(error, stack);
           },
         );
+    final paymentUpdates = _isStaff
+        ? _payments
+              .snapshots(includeMetadataChanges: true)
+              .map(_decodePayments)
+              .listen(
+                (value) {
+                  payments = value;
+                  emit();
+                },
+                onError: (Object error, StackTrace stack) {
+                  payments = null;
+                  controller.addError(error, stack);
+                },
+              )
+        : null;
     controller.onCancel = () async {
-      await Future.wait([orderUpdates.cancel(), rateUpdates.cancel()]);
+      await Future.wait([
+        orderUpdates.cancel(),
+        rateUpdates.cancel(),
+        if (paymentUpdates != null) paymentUpdates.cancel(),
+      ]);
     };
   });
 
@@ -247,7 +284,7 @@ class FirebaseOrderRepository implements OrderBackend {
   }
 
   @override
-  Future<PrintOrder> updateOrder(
+  Future<OrderUpdate> updateOrder(
     String id,
     PrintOrder Function(PrintOrder) change,
   ) => _firestore.runTransaction((transaction) async {
@@ -257,18 +294,28 @@ class FirebaseOrderRepository implements OrderBackend {
     if (current.deleting) {
       throw const OrderActionException('This order is being deleted.');
     }
-    final updated = change(current);
+    var updated = change(current);
+    if (!current.hasPayment && updated.hasPayment) {
+      updated = updated.copyWith(paymentRecorded: true);
+      final payment = PaymentRecord.forOrder(updated, staffUid: _uid);
+      transaction.set(_payments.doc(id), {
+        ...payment.toJson(),
+        'orderCreatedAt': data['createdAt'],
+        'collectedAt': FieldValue.serverTimestamp(),
+      });
+    }
     final updates = updated.toJson()..remove('rejectedAt');
     if (current.status == OrderStatus.pending &&
         updated.status == OrderStatus.rejected) {
       updates['rejectedAt'] = FieldValue.serverTimestamp();
     }
     transaction.update(document, updates);
-    return updated;
+    // The payments listener provides the server-confirmed collection time.
+    return (order: updated, payment: null);
   });
 
   @override
-  Future<void> deleteOrder(
+  Future<PaymentRecord?> deleteOrder(
     String id,
     void Function(PrintOrder) validate,
   ) async {
@@ -278,9 +325,9 @@ class FirebaseOrderRepository implements OrderBackend {
 
     final document = _orders.doc(id);
     final pdfLocation = await _firestore
-        .runTransaction<({String ownerId, bool cloudinary})?>((
-          transaction,
-        ) async {
+        .runTransaction<
+          ({String ownerId, bool cloudinary, PaymentRecord? payment})?
+        >((transaction) async {
           final data = (await transaction.get(document)).data();
           if (data == null) return null;
           final order = _readOrder(data);
@@ -292,12 +339,35 @@ class FirebaseOrderRepository implements OrderBackend {
           } else {
             _pdf(ownerId, id);
           }
+          PaymentRecord? payment;
+          if (order.hasPayment) {
+            final reference = _payments.doc(id);
+            final saved = (await transaction.get(reference)).data();
+            if (saved != null) {
+              payment = _readPayment(saved);
+            } else {
+              if (order.paymentRecorded) {
+                throw const OrderActionException(
+                  'The recorded payment could not be found.',
+                );
+              }
+              payment = PaymentRecord.forOrder(order);
+              transaction.set(reference, {
+                ...payment.toJson(),
+                'orderCreatedAt': data['createdAt'],
+              });
+            }
+          }
           if (!order.deleting) {
             transaction.update(document, {'deleting': true});
           }
-          return (ownerId: ownerId, cloudinary: usesCloudinary);
+          return (
+            ownerId: ownerId,
+            cloudinary: usesCloudinary,
+            payment: payment,
+          );
         });
-    if (pdfLocation == null) return;
+    if (pdfLocation == null) return null;
 
     // A saved marker makes an interrupted deletion safe to retry.
     if (pdfLocation.cloudinary) {
@@ -306,6 +376,7 @@ class FirebaseOrderRepository implements OrderBackend {
       await _deletePdf(_pdf(pdfLocation.ownerId, id));
     }
     await document.delete();
+    return pdfLocation.payment;
   }
 
   @override
@@ -348,6 +419,22 @@ class FirebaseOrderRepository implements OrderBackend {
     orders.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return orders;
   }
+
+  List<PaymentRecord> _decodePayments(
+    QuerySnapshot<Map<String, dynamic>> snapshot,
+  ) => [
+    for (final document in snapshot.docs)
+      if (!document.metadata.hasPendingWrites) _readPayment(document.data()),
+  ];
+
+  static PaymentRecord _readPayment(Map<String, dynamic> data) =>
+      PaymentRecord.fromJson({
+        ...data,
+        'collectedAt': (data['collectedAt'] as Timestamp?)
+            ?.toDate()
+            .toUtc()
+            .toIso8601String(),
+      });
 
   String? _guestOrderId(DocumentSnapshot<Map<String, dynamic>> snapshot) =>
       snapshot.data()?['orderId'] as String?;

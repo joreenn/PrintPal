@@ -198,6 +198,7 @@ class PrintOrder {
     this.rejectionReason,
     this.rejectedAt,
     this.paid = false,
+    this.paymentRecorded = false,
     this.deleting = false,
   });
 
@@ -219,6 +220,7 @@ class PrintOrder {
       _ => null,
     },
     paid: json['paid'] as bool,
+    paymentRecorded: json['paymentRecorded'] as bool? ?? false,
     deleting: json['deleting'] as bool? ?? false,
   );
 
@@ -234,9 +236,11 @@ class PrintOrder {
   final String? rejectionReason;
   final DateTime? rejectedAt;
   final bool paid;
+  final bool paymentRecorded;
   final bool deleting;
 
   int get total => revisedTotal ?? quote.total;
+  bool get hasPayment => status == OrderStatus.completed && paid;
   bool get awaitsApproval => revisedTotal != null && !revisionApproved;
   bool get canReorder => status == OrderStatus.rejected && !deleting;
 
@@ -249,6 +253,7 @@ class PrintOrder {
     String? rejectionReason,
     DateTime? rejectedAt,
     bool? paid,
+    bool? paymentRecorded,
     bool? deleting,
   }) => PrintOrder(
     id: id,
@@ -263,6 +268,7 @@ class PrintOrder {
     rejectionReason: rejectionReason ?? this.rejectionReason,
     rejectedAt: rejectedAt ?? this.rejectedAt,
     paid: paid ?? this.paid,
+    paymentRecorded: paymentRecorded ?? this.paymentRecorded,
     deleting: deleting ?? this.deleting,
   );
 
@@ -280,6 +286,60 @@ class PrintOrder {
     if (rejectedAt case final value?)
       'rejectedAt': value.toUtc().toIso8601String(),
     'paid': paid,
+    if (paymentRecorded) 'paymentRecorded': true,
     'deleting': deleting,
+  };
+}
+
+class PaymentRecord {
+  const PaymentRecord({
+    required this.orderId,
+    required this.amount,
+    required this.orderCreatedAt,
+    this.method = 'payAtPickup',
+    this.collectedAt,
+    this.staffUid,
+  });
+
+  factory PaymentRecord.forOrder(
+    PrintOrder order, {
+    DateTime? collectedAt,
+    String? staffUid,
+  }) => PaymentRecord(
+    orderId: order.id,
+    amount: order.total,
+    orderCreatedAt: order.createdAt,
+    collectedAt: collectedAt,
+    staffUid: staffUid,
+  );
+
+  factory PaymentRecord.fromJson(Map<String, dynamic> json) => PaymentRecord(
+    orderId: json['orderId'] as String,
+    amount: json['amount'] as int,
+    method: json['method'] as String,
+    orderCreatedAt: DateTime.parse(json['orderCreatedAt'] as String),
+    collectedAt: switch (json['collectedAt']) {
+      final String value => DateTime.parse(value),
+      _ => null,
+    },
+    staffUid: json['staffUid'] as String?,
+  );
+
+  final String orderId;
+  final int amount;
+  final String method;
+  final DateTime orderCreatedAt;
+  final DateTime? collectedAt;
+  final String? staffUid;
+
+  DateTime get reportDate => collectedAt ?? orderCreatedAt;
+
+  Map<String, dynamic> toJson() => {
+    'orderId': orderId,
+    'amount': amount,
+    'method': method,
+    'orderCreatedAt': orderCreatedAt.toUtc().toIso8601String(),
+    'collectedAt': collectedAt?.toUtc().toIso8601String(),
+    'staffUid': staffUid,
   };
 }

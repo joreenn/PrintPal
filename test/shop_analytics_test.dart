@@ -23,13 +23,13 @@ void main() {
 
     await tester.pumpWidget(_screen(orders));
     expect(_metricValue('Orders placed', '2'), findsOneWidget);
-    expect(_metricValue('Paid total', '₱15'), findsOneWidget);
+    expect(_metricValue('Paid total', '₱19'), findsOneWidget);
     expect(find.text('Orders by day'), findsOneWidget);
 
     await tester.tap(find.text('30 days'));
     await tester.pumpAndSettle();
     expect(_metricValue('Orders placed', '3'), findsOneWidget);
-    expect(_metricValue('Paid total', '₱19'), findsOneWidget);
+    expect(_metricValue('Paid total', '₱23'), findsOneWidget);
 
     await tester.tap(find.text('Payments'));
     await tester.pumpAndSettle();
@@ -40,8 +40,44 @@ void main() {
     await tester.tap(breakdown.hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('₱15'), findsOneWidget);
-    expect(find.text('₱4'), findsOneWidget);
+    expect(find.text('₱4'), findsNWidgets(2));
   });
+
+  testWidgets(
+    'payments are grouped by collection date and survive order removal',
+    (tester) async {
+      final today = DateUtils.dateOnly(DateTime.now());
+      final placed = DateTime(today.year, today.month, today.day - 9);
+      final order = _order(
+        placed,
+        OrderStatus.completed,
+        paid: true,
+        revisedTotal: 120,
+      );
+      final payment = PaymentRecord.forOrder(
+        order,
+        collectedAt: today.add(const Duration(hours: 9)),
+        staffUid: 'shop-staff',
+      );
+      await tester.pumpWidget(_screen([order], payments: [payment]));
+      expect(_metricValue('Orders placed', '0'), findsOneWidget);
+      expect(_metricValue('Paid total', '₱120'), findsOneWidget);
+
+      await tester.tap(find.text('Payments'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paid totals by payment date'), findsOneWidget);
+      await _chooseCustomDates(tester, placed, placed);
+      expect(_metricValue('Orders placed', '1'), findsOneWidget);
+      expect(_metricValue('Paid total', '₱0'), findsOneWidget);
+
+      await _chooseCustomDates(tester, today, today);
+      await tester.pumpWidget(_screen([], payments: [payment]));
+      await tester.pumpAndSettle();
+      expect(_metricValue('Orders placed', '0'), findsOneWidget);
+      expect(_metricValue('Paid total', '₱120'), findsOneWidget);
+      expect(find.text('Paid totals by payment date'), findsOneWidget);
+    },
+  );
 
   testWidgets('fits a narrow screen with larger text and live order changes', (
     tester,
@@ -326,13 +362,19 @@ Finder _reasonCount(String label, String value) => find.descendant(
   matching: find.text(value),
 );
 
-Widget _screen(List<PrintOrder> orders, {double scale = 1}) => MaterialApp(
+Widget _screen(
+  List<PrintOrder> orders, {
+  double scale = 1,
+  List<PaymentRecord> payments = const [],
+}) => MaterialApp(
   theme: printPalTheme(),
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
     child: child!,
   ),
-  home: Scaffold(body: ShopAnalytics(orders: orders)),
+  home: Scaffold(
+    body: ShopAnalytics(orders: orders, payments: payments),
+  ),
 );
 
 PrintOrder _order(

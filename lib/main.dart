@@ -362,6 +362,7 @@ class _HomeState extends State<_Home> {
           child: _tab == _HomeTab.analytics
               ? ShopAnalytics(
                   orders: orders,
+                  payments: store.payments,
                   syncNotice: syncNotice,
                   detachedHeading: detachedHeading,
                 )

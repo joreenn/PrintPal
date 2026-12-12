@@ -11,11 +11,13 @@ class ShopAnalytics extends StatefulWidget {
   const ShopAnalytics({
     super.key,
     required this.orders,
+    this.payments = const [],
     this.syncNotice,
     this.detachedHeading = true,
   });
 
   final List<PrintOrder> orders;
+  final List<PaymentRecord> payments;
   final Widget? syncNotice;
   final bool detachedHeading;
 
@@ -40,9 +42,13 @@ enum _Metric {
   const _Metric(this.label);
   final String label;
 
-  String heading({required bool daily}) => switch (this) {
-    orders => daily ? 'Orders by day' : 'Orders over time',
-    paid => 'Paid totals by order date',
+  String heading(_AnalyticsTotals totals) => switch (this) {
+    orders => totals.daysPerBar == 1 ? 'Orders by day' : 'Orders over time',
+    paid when totals.hasLegacyPayments && !totals.hasDatedPayments =>
+      'Paid totals by order date',
+    paid when totals.hasLegacyPayments =>
+      'Payments by date (older orders use order dates)',
+    paid => 'Paid totals by payment date',
   };
 
   int value(_DateTotals bucket) => switch (this) {
@@ -66,7 +72,11 @@ class _DateTotals {
 }
 
 class _AnalyticsTotals {
-  _AnalyticsTotals(List<PrintOrder> orders, DateTimeRange range) {
+  _AnalyticsTotals(
+    List<PrintOrder> orders,
+    List<PaymentRecord> payments,
+    DateTimeRange range,
+  ) {
     final start = _calendarDay(range.start);
     final days = _calendarDay(range.end).difference(start).inDays + 1;
     const maxBars = 30;
@@ -97,9 +107,27 @@ class _AnalyticsTotals {
           ifAbsent: () => 1,
         );
       }
-      if (order.paid && order.status == OrderStatus.completed) {
-        paid += order.total;
-        bucket.paid += order.total;
+    }
+
+    final recordedIds = payments.map((payment) => payment.orderId).toSet();
+    final reportPayments = [
+      ...payments,
+      for (final order in orders)
+        if (order.hasPayment &&
+            !order.paymentRecorded &&
+            !recordedIds.contains(order.id))
+          PaymentRecord.forOrder(order),
+    ];
+    for (final payment in reportPayments) {
+      final day = _calendarDay(payment.reportDate.toLocal());
+      final offset = day.difference(start).inDays;
+      if (offset < 0 || offset >= days) continue;
+      paid += payment.amount;
+      activity[offset ~/ daysPerBar].paid += payment.amount;
+      if (payment.collectedAt == null) {
+        hasLegacyPayments = true;
+      } else {
+        hasDatedPayments = true;
       }
     }
   }
@@ -115,6 +143,8 @@ class _AnalyticsTotals {
   final rejectionReasons = <OrderRejectionReason, int>{};
   int received = 0;
   int paid = 0;
+  bool hasLegacyPayments = false;
+  bool hasDatedPayments = false;
 }
 
 class _ShopAnalyticsState extends State<ShopAnalytics> {
@@ -143,6 +173,10 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
       final date = DateUtils.dateOnly(order.createdAt.toLocal());
       if (date.isBefore(firstDate)) firstDate = date;
     }
+    for (final payment in widget.payments) {
+      final date = DateUtils.dateOnly(payment.reportDate.toLocal());
+      if (date.isBefore(firstDate)) firstDate = date;
+    }
     if (current.start.isBefore(firstDate)) firstDate = current.start;
 
     final range = await showDateRangePicker(
@@ -166,7 +200,7 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
     final theme = Theme.of(context);
     final labels = MaterialLocalizations.of(context);
     final range = _range(DateUtils.dateOnly(DateTime.now()));
-    final totals = _AnalyticsTotals(widget.orders, range);
+    final totals = _AnalyticsTotals(widget.orders, widget.payments, range);
     final dateFormat =
         _period == _Period.custom || range.start.year != range.end.year
         ? labels.formatShortDate
@@ -200,7 +234,7 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
       const SizedBox(height: 20),
       _Summary(totals: totals),
       const SizedBox(height: 16),
-      if (totals.received == 0)
+      if (totals.received == 0 && totals.paid == 0)
         PrintPalSection(
           title: 'No orders in this period',
           children: [
@@ -213,7 +247,7 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
         )
       else ...[
         PrintPalSection(
-          title: _metric.heading(daily: totals.daysPerBar == 1),
+          title: _metric.heading(totals),
           children: [
             SegmentedButton<_Metric>(
               segments: [
@@ -234,6 +268,8 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
             ),
           ],
         ),
+      ],
+      if (totals.received > 0) ...[
         const SizedBox(height: 16),
         PrintPalSection(
           title: 'Order status',
@@ -391,9 +427,13 @@ class _ActivityChart extends StatelessWidget {
     final values = buckets.map(metric.value).toList(growable: false);
     final peak = values.reduce(math.max);
     if (peak == 0) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 16),
-        child: Text('No paid orders in this period.'),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Text(
+          metric == _Metric.paid
+              ? 'No paid orders in this period.'
+              : 'No orders in this period.',
+        ),
       );
     }
     final middle = (peak / 2).ceil();

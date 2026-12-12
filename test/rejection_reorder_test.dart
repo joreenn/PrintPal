@@ -209,13 +209,13 @@ class _TestBackend extends Fake implements OrderBackend {
 
   @override
   Future<OrderData> load() async =>
-      (orders: [order], rates: RateTable.defaults);
+      (orders: [order], rates: RateTable.defaults, payments: <PaymentRecord>[]);
 
   @override
   Stream<OrderData>? watch() => null;
 
   @override
-  Future<PrintOrder> updateOrder(
+  Future<OrderUpdate> updateOrder(
     String id,
     PrintOrder Function(PrintOrder) change,
   ) async {
@@ -223,7 +223,8 @@ class _TestBackend extends Fake implements OrderBackend {
       failNextUpdate = false;
       throw StateError('Save failed');
     }
-    return order = change(order);
+    order = change(order);
+    return (order: order, payment: null);
   }
 }
 
@@ -237,13 +238,13 @@ class _FirestoreTimestampBackend extends _TestBackend {
   Stream<OrderData> watch() => updates.stream;
 
   @override
-  Future<PrintOrder> updateOrder(
+  Future<OrderUpdate> updateOrder(
     String id,
     PrintOrder Function(PrintOrder) change,
   ) async {
     final pendingTimestamp = await super.updateOrder(id, change);
-    order = pendingTimestamp.copyWith(rejectedAt: timestamp);
-    updates.add((orders: [order], rates: RateTable.defaults));
+    order = pendingTimestamp.order.copyWith(rejectedAt: timestamp);
+    updates.add((orders: [order], rates: RateTable.defaults, payments: []));
     return pendingTimestamp;
   }
 }

@@ -86,4 +86,6 @@ If OneDrive blocks Flutter from writing generated files, copy the project to a l
 5. Use **Edit rates** to change future prices. Existing orders keep the rates that applied when they were submitted.
 6. As staff, find the completed order in **History**. Select **Delete order** and confirm. The order and PDF are removed.
 
+The updated staff app saves a separate payment when recording collection at pickup. Deploy the bundled Firestore rules before using the updated staff app with hosted Firebase. Analytics uses the actual collection date for new payments and the order date for older paid orders with an unknown collection date. Deleting an order and its PDF preserves its payment history.
+
 Run `flutter analyze` and `flutter test` to verify the project. Build an installable demo with `flutter build apk --debug` and pass the same Firebase flag you used with `flutter run`.

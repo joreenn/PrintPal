@@ -23,12 +23,20 @@ service cloud.firestore {
       return order.status in ['completed', 'rejected'];
     }
 
+    function paidOrder(order) {
+      return order.status == 'completed' && order.paid == true;
+    }
+
     function guestOrderPath(uid) {
       return /databases/$(database)/documents/guestOrders/$(uid);
     }
 
     function orderPath(id) {
       return /databases/$(database)/documents/orders/$(id);
+    }
+
+    function paymentPath(id) {
+      return /databases/$(database)/documents/payments/$(id);
     }
 
     function guestTracks(id) {
@@ -152,7 +160,7 @@ service cloud.firestore {
           'confirmedPickup', 'revisedTotal', 'revisionReason',
           'revisionApproved', 'rejectionReason', 'paid', 'deleting', 'pdfBackend'
         ]) &&
-        order.id == id && validOrderId(id) &&
+        order.id == id && validOrderId(id) && !exists(paymentPath(id)) &&
         order.status == 'pending' && instant(order.createdAt) &&
         order.confirmedPickup == null && order.revisedTotal == null &&
         order.revisionReason == null && order.revisionApproved == false &&
@@ -168,10 +176,46 @@ service cloud.firestore {
         after.revisionApproved == true && changed.hasOnly(['revisionApproved']);
     }
 
-    function staffUpdate(before, after, changed) {
+    function paymentOnCompletion(id, after, changed) {
+      let path = paymentPath(id);
+      // Older APKs can still complete orders while staff switch builds.
+      return !changed.hasAny(['paymentRecorded']) || (
+        after.paymentRecorded == true && !exists(path) &&
+        getAfter(path).data.collectedAt == request.time
+      );
+    }
+
+    function orderTotal(order) {
+      let quote = order.quote;
+      let revised = order.get('revisedTotal', null);
+      return revised != null ? revised : quote.copies *
+        (quote.blackAndWhitePages * quote.rate.blackAndWhite +
+          quote.colorPages * quote.rate.color);
+    }
+
+    function validPayment(id, payment) {
+      let path = orderPath(id);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return payment.keys().hasOnly([
+          'orderId', 'amount', 'method', 'orderCreatedAt', 'collectedAt', 'staffUid'
+        ]) &&
+        payment.orderId == id && payment.method == 'payAtPickup' &&
+        positiveInt(payment.amount) && payment.amount == orderTotal(before) &&
+        payment.orderCreatedAt == before.createdAt && paidOrder(after) && (
+          (before.status == 'readyForPickup' &&
+            before.get('deleting', false) == false && after.paymentRecorded == true &&
+            payment.collectedAt == request.time && payment.staffUid == request.auth.uid) ||
+          (paidOrder(before) && before.get('paymentRecorded', false) == false &&
+            after.deleting == true && payment.collectedAt == null && payment.staffUid == null)
+        );
+    }
+
+    function staffUpdate(id, before, after, changed) {
       return staff() && before.get('deleting', false) == false && (
         (terminal(before) && after.deleting == true &&
-          changed.hasOnly(['deleting'])) ||
+          changed.hasOnly(['deleting']) &&
+          (!paidOrder(before) || existsAfter(paymentPath(id)))) ||
         (canRevise(before) && positiveInt(after.revisedTotal) &&
           after.revisedTotal != before.revisedTotal && text(after.revisionReason) &&
           after.revisionApproved == false &&
@@ -188,7 +232,8 @@ service cloud.firestore {
         (before.status == 'printing' && after.status == 'readyForPickup' &&
           changed.hasOnly(['status'])) ||
         (before.status == 'readyForPickup' && after.status == 'completed' &&
-          after.paid == true && changed.hasOnly(['status', 'paid']))
+          after.paid == true && changed.hasOnly(['status', 'paid', 'paymentRecorded']) &&
+          paymentOnCompletion(id, after, changed))
       );
     }
 
@@ -199,11 +244,18 @@ service cloud.firestore {
       allow create: if owns(request.resource.data) && !staff() &&
         (!guest() || guestPlaces(id)) && validNewOrder(id, request.resource.data);
       allow update: if (!guest() || guestTracks(id)) &&
-        canUpdateOrder(resource.data, request.resource.data);
+        canUpdateOrder(id, resource.data, request.resource.data);
       allow delete: if staff() && terminal(resource.data) &&
         resource.data.deleting == true &&
+        (!paidOrder(resource.data) || exists(paymentPath(id))) &&
         (resource.data.get('pdfBackend', 'firebase') != 'cloudinary' ||
           !exists(pdfUploadPath(id)));
+    }
+
+    match /payments/{id} {
+      allow read: if staff();
+      allow create: if staff() && validOrderId(id) &&
+        validPayment(id, request.resource.data);
     }
 
     match /guestOrders/{uid} {
@@ -215,10 +267,10 @@ service cloud.firestore {
         validGuestOrderPointer(uid, request.resource.data);
     }
 
-    function canUpdateOrder(before, after) {
+    function canUpdateOrder(id, before, after) {
       let changed = after.diff(before).affectedKeys();
       return customerApproval(before, after, changed) ||
-        staffUpdate(before, after, changed);
+        staffUpdate(id, before, after, changed);
     }
 
     match /settings/rates {

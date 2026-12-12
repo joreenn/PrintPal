@@ -20,6 +20,7 @@ class OrderStore extends ChangeNotifier {
     this._repository,
     this._orders,
     this._rates,
+    this._payments,
     this._currentOrderOnly,
   );
 
@@ -32,6 +33,7 @@ class OrderStore extends ChangeNotifier {
       repository,
       List.unmodifiable(state.orders),
       state.rates,
+      List.unmodifiable(state.payments),
       currentOrderOnly,
     );
     store._watchOrders();
@@ -43,6 +45,7 @@ class OrderStore extends ChangeNotifier {
   final Random _random = Random.secure();
   List<PrintOrder> _orders;
   RateTable _rates;
+  List<PaymentRecord> _payments;
   StreamSubscription<OrderData>? _subscription;
   Future<void> _pendingWrite = Future.value();
   bool _disposed = false;
@@ -58,6 +61,7 @@ class OrderStore extends ChangeNotifier {
 
   List<PrintOrder> get orders => _orders;
   RateTable get rates => _rates;
+  List<PaymentRecord> get payments => _payments;
   bool get syncFailed => _syncFailed;
   bool get reconnecting => _reconnecting;
 
@@ -66,7 +70,7 @@ class OrderStore extends ChangeNotifier {
       (state) {
         _syncFailed = false;
         _reconnecting = false;
-        _publish(state.orders, state.rates);
+        _publish(state.orders, state.rates, payments: state.payments);
       },
       onError: (Object error) {
         if (_disposed) return;
@@ -116,7 +120,8 @@ class OrderStore extends ChangeNotifier {
         (_) => characters[_random.nextInt(characters.length)],
       ).join();
       id = 'PP-$suffix';
-    } while (order(id) != null);
+    } while (order(id) != null ||
+        _payments.any((payment) => payment.orderId == id));
     final item = PrintOrder(
       id: id,
       draft: draft,
@@ -227,8 +232,9 @@ class OrderStore extends ChangeNotifier {
   });
 
   Future<void> delete(String id) => _serialize(() async {
+    PaymentRecord? payment;
     try {
-      await _repository.deleteOrder(id, (item) {
+      payment = await _repository.deleteOrder(id, (item) {
         if (item.status != OrderStatus.completed &&
             item.status != OrderStatus.rejected) {
           throw const OrderActionException(
@@ -239,12 +245,13 @@ class OrderStore extends ChangeNotifier {
     } catch (_) {
       try {
         final state = await _repository.load();
-        _publish(state.orders, state.rates);
+        _publish(state.orders, state.rates, payments: state.payments);
       } catch (error) {
         debugPrint('PrintPal could not refresh orders (${error.runtimeType}).');
       }
       rethrow;
     }
+    _rememberPayment(payment);
     _publish(_orders.where((order) => order.id != id), _rates);
   });
 
@@ -253,12 +260,15 @@ class OrderStore extends ChangeNotifier {
         if (order(id) == null) {
           throw const OrderActionException('Order not found.');
         }
-        final updated = await _repository.updateOrder(id, (item) {
+        final (order: updated, :payment) = await _repository.updateOrder(id, (
+          item,
+        ) {
           if (item.deleting) {
             throw const OrderActionException('This order is being deleted.');
           }
           return change(item);
         });
+        _rememberPayment(payment);
         _publish(
           _orders.map((item) {
             if (item.id != id) return item;
@@ -281,10 +291,24 @@ class OrderStore extends ChangeNotifier {
     return result;
   }
 
-  void _publish(Iterable<PrintOrder> orders, RateTable rates) {
+  void _rememberPayment(PaymentRecord? payment) {
+    if (_disposed ||
+        payment == null ||
+        _payments.any((item) => item.orderId == payment.orderId)) {
+      return;
+    }
+    _payments = List.unmodifiable([..._payments, payment]);
+  }
+
+  void _publish(
+    Iterable<PrintOrder> orders,
+    RateTable rates, {
+    List<PaymentRecord>? payments,
+  }) {
     if (_disposed) return;
     _orders = List.unmodifiable(orders);
     _rates = rates;
+    if (payments != null) _payments = List.unmodifiable(payments);
     notifyListeners();
   }
 

@@ -4,17 +4,25 @@ import 'dart:typed_data';
 
 import 'order_models.dart';
 
-typedef OrderData = ({List<PrintOrder> orders, RateTable rates});
+typedef OrderData = ({
+  List<PrintOrder> orders,
+  RateTable rates,
+  List<PaymentRecord> payments,
+});
+typedef OrderUpdate = ({PrintOrder order, PaymentRecord? payment});
 
 abstract interface class OrderBackend {
   Future<OrderData> load();
   Stream<OrderData>? watch();
   Future<void> createOrder(PrintOrder order, Uint8List pdf);
-  Future<PrintOrder> updateOrder(
+  Future<OrderUpdate> updateOrder(
     String id,
     PrintOrder Function(PrintOrder) change,
   );
-  Future<void> deleteOrder(String id, void Function(PrintOrder) validate);
+  Future<PaymentRecord?> deleteOrder(
+    String id,
+    void Function(PrintOrder) validate,
+  );
   Future<void> updateRates(RateTable rates);
   Future<Uint8List> readPdf(String id);
 }
@@ -41,7 +49,11 @@ class OrderRepository implements OrderBackend {
   Future<OrderData> load() async {
     final snapshot = await _state.exists() ? _state : _backup;
     if (!await snapshot.exists()) {
-      return (orders: <PrintOrder>[], rates: RateTable.defaults);
+      return (
+        orders: <PrintOrder>[],
+        rates: RateTable.defaults,
+        payments: <PaymentRecord>[],
+      );
     }
 
     final data =
@@ -52,6 +64,10 @@ class OrderRepository implements OrderBackend {
           .map((order) => PrintOrder.fromJson(order as Map<String, dynamic>))
           .toList(),
       rates: RateTable.fromJson(data['rates'] as Map<String, dynamic>),
+      payments: [
+        for (final payment in data['payments'] as List<dynamic>? ?? [])
+          PaymentRecord.fromJson(payment as Map<String, dynamic>),
+      ],
     );
   }
 
@@ -61,9 +77,16 @@ class OrderRepository implements OrderBackend {
   @override
   Future<void> createOrder(PrintOrder order, Uint8List pdf) async {
     final state = await load();
+    if (state.payments.any((payment) => payment.orderId == order.id)) {
+      throw StateError('An earlier payment uses this order number.');
+    }
     await _savePdf(order.id, pdf);
     try {
-      await _save(orders: [order, ...state.orders], rates: state.rates);
+      await _save(
+        orders: [order, ...state.orders],
+        rates: state.rates,
+        payments: state.payments,
+      );
     } catch (_) {
       await _discardTemporary(_pdf(order.id));
       rethrow;
@@ -71,7 +94,7 @@ class OrderRepository implements OrderBackend {
   }
 
   @override
-  Future<PrintOrder> updateOrder(
+  Future<OrderUpdate> updateOrder(
     String id,
     PrintOrder Function(PrintOrder) change,
   ) async {
@@ -84,17 +107,34 @@ class OrderRepository implements OrderBackend {
         updated.status == OrderStatus.rejected) {
       updated = updated.copyWith(rejectedAt: DateTime.now());
     }
+    PaymentRecord? payment;
+    if (!current.hasPayment && updated.hasPayment) {
+      payment = PaymentRecord.forOrder(updated, collectedAt: DateTime.now());
+      updated = updated.copyWith(paymentRecorded: true);
+    } else if (updated.deleting &&
+        updated.hasPayment &&
+        !state.payments.any((payment) => payment.orderId == id)) {
+      if (updated.paymentRecorded) {
+        throw StateError('The recorded payment could not be found.');
+      }
+      payment = PaymentRecord.forOrder(updated);
+    }
+    if (payment != null) state.payments.add(payment);
     state.orders[index] = updated;
-    await _save(orders: state.orders, rates: state.rates);
-    return updated;
+    await _save(
+      orders: state.orders,
+      rates: state.rates,
+      payments: state.payments,
+    );
+    return (order: updated, payment: payment);
   }
 
   @override
-  Future<void> deleteOrder(
+  Future<PaymentRecord?> deleteOrder(
     String id,
     void Function(PrintOrder) validate,
   ) async {
-    await updateOrder(id, (order) {
+    final result = await updateOrder(id, (order) {
       validate(order);
       return order.copyWith(deleting: true);
     });
@@ -104,19 +144,22 @@ class OrderRepository implements OrderBackend {
     await _save(
       orders: state.orders.where((order) => order.id != id).toList(),
       rates: state.rates,
+      payments: state.payments,
       removePrevious: true,
     );
+    return result.payment;
   }
 
   @override
   Future<void> updateRates(RateTable rates) async {
     final state = await load();
-    await _save(orders: state.orders, rates: rates);
+    await _save(orders: state.orders, rates: rates, payments: state.payments);
   }
 
   Future<void> _save({
     required List<PrintOrder> orders,
     required RateTable rates,
+    required List<PaymentRecord> payments,
     bool removePrevious = false,
   }) async {
     await _directory.create(recursive: true);
@@ -125,6 +168,7 @@ class OrderRepository implements OrderBackend {
       final data = {
         'orders': orders.map((order) => order.toJson()).toList(),
         'rates': rates.toJson(),
+        'payments': payments.map((payment) => payment.toJson()).toList(),
       };
       await temporary.writeAsString(jsonEncode(data), flush: true);
 
