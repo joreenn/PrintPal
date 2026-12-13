@@ -233,10 +233,12 @@ class FirebaseOrderRepository implements OrderBackend {
 
     final document = _orders.doc(order.id);
     final cloudinary = _cloudinary;
+    if (cloudinary != null) {
+      // The PDF server reconciles uploads that fail before it confirms receipt.
+      await cloudinary.upload(order.id, pdf);
+    }
     try {
-      if (cloudinary != null) {
-        await cloudinary.upload(order.id, pdf);
-      } else {
+      if (cloudinary == null) {
         await _pdf(
           _uid,
           order.id,

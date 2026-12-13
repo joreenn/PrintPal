@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -71,6 +72,16 @@ class CloudinaryPdfService {
         bytes.add(chunk);
       }
       return bytes.takeBytes();
+    } on TimeoutException {
+      throw const OrderActionException(
+        'The PDF server took too long to respond. Try again.',
+      );
+    } on IOException {
+      throw OrderActionException(
+        baseUrl.scheme == 'http'
+            ? 'Could not reach the PDF server. Check the shop computer and your connection.'
+            : 'Could not reach the PDF server. Check your connection and try again.',
+      );
     } finally {
       client.close(force: true);
     }
