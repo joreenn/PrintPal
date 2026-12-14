@@ -214,7 +214,6 @@ void main() {
       lessThan(tester.getTopLeft(find.text('Paper size unavailable')).dy),
     );
 
-    await tester.scrollUntilVisible(find.text('Custom'), -250);
     await _chooseCustomDates(tester, daysAgo(10), daysAgo(10));
     await tester.scrollUntilVisible(find.text('Pickup time unavailable'), 180);
     expect(_reasonCount('Pickup time unavailable', '1'), findsOneWidget);
@@ -231,8 +230,8 @@ void main() {
     final today = DateUtils.dateOnly(DateTime.now());
     DateTime day(int offset) =>
         DateTime(today.year, today.month, today.day + offset);
-    final newestStamp = today.add(const Duration(hours: 10, minutes: 5));
-    final earlierStamp = today.add(const Duration(hours: 9, minutes: 40));
+    final newestStamp = day(-1).add(const Duration(hours: 10, minutes: 5));
+    final earlierStamp = day(-1).add(const Duration(hours: 9, minutes: 40));
     final unreadable =
         '${OrderRejectionReason.unreadablePdf.feedback}\n\nBlank page 2.';
     final paper = OrderRejectionReason.paperUnavailable.feedback!;
@@ -251,24 +250,25 @@ void main() {
         rejectedAt: earlierStamp,
       ),
       _order(
-        day(-2),
+        day(-5),
         OrderStatus.rejected,
         id: 'PP-PDF23456',
         rejectionReason: unreadable,
         rejectedAt: newestStamp,
       ),
       _order(
-        day(-5),
+        day(-2),
         OrderStatus.rejected,
         id: 'PP-OUTSIDE5',
-        rejectionReason: 'Outside selected order date.',
-        rejectedAt: newestStamp,
+        rejectionReason: 'Rejected after the selected dates.',
+        rejectedAt: today,
       ),
       _order(
-        today,
+        day(-2),
         OrderStatus.rejected,
         id: 'PP-DELETED5',
         rejectionReason: 'Removed order.',
+        rejectedAt: earlierStamp,
         deleting: true,
       ),
     ];
@@ -286,8 +286,8 @@ void main() {
     );
 
     await tester.pumpWidget(_screen(orders));
-    await _chooseCustomDates(tester, day(-2), today);
-    final rejected = find.bySemanticsLabel('Rejected, 3');
+    await _chooseCustomDates(tester, day(-2), day(-1));
+    final rejected = find.bySemanticsLabel('Rejected orders, 3');
     await tester.scrollUntilVisible(rejected.hitTestable(), 170);
     await tester.tap(rejected.hitTestable());
     await tester.pumpAndSettle();
@@ -331,6 +331,28 @@ void main() {
     expect(find.text('Order number copied.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('shows recent rejections even when no orders were placed', (
+    tester,
+  ) async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final older = DateTime(today.year, today.month, today.day - 8);
+    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    final order = _order(
+      older,
+      OrderStatus.rejected,
+      rejectedAt: yesterday,
+      rejectionReason: OrderRejectionReason.unreadablePdf.feedback!,
+    );
+
+    await tester.pumpWidget(_screen([order]));
+    final rejected = find.bySemanticsLabel('Rejected orders, 1');
+    await tester.scrollUntilVisible(rejected.hitTestable(), 160);
+    expect(_reasonCount('Unreadable PDF', '1'), findsOneWidget);
+    await tester.tap(rejected.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text(order.id), findsOneWidget);
+  });
 }
 
 Future<void> _chooseCustomDates(
@@ -338,7 +360,10 @@ Future<void> _chooseCustomDates(
   DateTime start,
   DateTime end,
 ) async {
-  await tester.tap(find.text('Custom'));
+  final custom = find.text('Custom').hitTestable();
+  await tester.scrollUntilVisible(custom, -160);
+  await tester.pumpAndSettle();
+  await tester.tap(custom);
   await tester.pumpAndSettle();
   final picker = find.byType(DateRangePickerDialog);
   final labels = MaterialLocalizations.of(tester.element(picker));

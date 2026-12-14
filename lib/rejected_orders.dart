@@ -76,7 +76,7 @@ class _RejectedOrdersScreenState extends State<RejectedOrdersScreen> {
                     spacing: 12,
                     children: [
                       Text(
-                        'Orders placed ${widget.dateRange}',
+                        widget.dateRange,
                         style: theme.textTheme.bodyLarge?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),

@@ -50,19 +50,24 @@ class _PickupOptions extends StatelessWidget {
     FocusManager.instance.primaryFocus?.unfocus();
     final now = clock().toLocal();
     final today = DateUtils.dateOnly(now);
+    final firstDate = DateUtils.dateOnly(
+      DateTime(now.year, now.month, now.day, now.hour, now.minute + 1),
+    );
     final selected = field.value?.toLocal();
     final upcoming = selected != null && selected.isAfter(now)
         ? selected
         : null;
     var date = DateUtils.dateOnly(upcoming ?? today);
 
-    if (chooseDate) {
+    if (chooseDate || date.isBefore(firstDate)) {
       final lastDate = DateTime(today.year + 1, today.month, today.day);
       final picked = await showDatePicker(
         context: context,
         currentDate: now,
-        initialDate: date.isAfter(lastDate) ? today : date,
-        firstDate: today,
+        initialDate: date.isBefore(firstDate) || date.isAfter(lastDate)
+            ? firstDate
+            : date,
+        firstDate: firstDate,
         lastDate: lastDate,
         helpText: 'Pickup date',
         confirmText: 'Next',

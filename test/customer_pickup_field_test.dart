@@ -85,6 +85,32 @@ void main() {
     expect(find.text('12:10 AM'), findsNothing);
     expect(find.text('Other date'), findsOneWidget);
   });
+
+  testWidgets('Custom time starts on the next date at 11:59 PM', (
+    tester,
+  ) async {
+    final field = GlobalKey<FormFieldState<DateTime>>();
+    await _showPickup(
+      tester,
+      field: field,
+      now: DateTime(2026, 12, 31, 23, 59, 30),
+      use24HourTime: true,
+    );
+
+    await tester.tap(find.text('Custom time'));
+    await tester.pumpAndSettle();
+    final calendar = tester.widget<DatePickerDialog>(
+      find.byType(DatePickerDialog),
+    );
+    expect(calendar.firstDate, DateTime(2027, 1, 1));
+    expect(calendar.initialDate, DateTime(2027, 1, 1));
+
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    await _enterTime(tester, hour: '09', minute: '15');
+    expect(field.currentState!.value, DateTime(2027, 1, 1, 9, 15));
+    expect(field.currentState!.validate(), isTrue);
+  });
 }
 
 Future<void> _showPickup(

@@ -93,12 +93,17 @@ class _AnalyticsTotals {
       if (order.deleting) continue;
       final day = _calendarDay(order.createdAt.toLocal());
       final offset = day.difference(start).inDays;
-      if (offset < 0 || offset >= days) continue;
-      final bucket = activity[offset ~/ daysPerBar];
-      received++;
-      bucket.orders++;
-      statuses.update(order.status, (count) => count + 1, ifAbsent: () => 1);
+      if (offset >= 0 && offset < days) {
+        received++;
+        activity[offset ~/ daysPerBar].orders++;
+        statuses.update(order.status, (count) => count + 1, ifAbsent: () => 1);
+      }
       if (order.status == OrderStatus.rejected) {
+        final rejectionDay = _calendarDay(
+          (order.rejectedAt ?? order.createdAt).toLocal(),
+        );
+        final rejectionOffset = rejectionDay.difference(start).inDays;
+        if (rejectionOffset < 0 || rejectionOffset >= days) continue;
         rejectedOrders.add(order);
         final reason = OrderRejectionReason.fromFeedback(order.rejectionReason);
         rejectionReasons.update(
@@ -201,6 +206,8 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
     final labels = MaterialLocalizations.of(context);
     final range = _range(DateUtils.dateOnly(DateTime.now()));
     final totals = _AnalyticsTotals(widget.orders, widget.payments, range);
+    final hasActivity = totals.received > 0 || totals.paid > 0;
+    final rejectedCount = totals.rejectedOrders.length;
     final dateFormat =
         _period == _Period.custom || range.start.year != range.end.year
         ? labels.formatShortDate
@@ -234,7 +241,7 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
       const SizedBox(height: 20),
       _Summary(totals: totals),
       const SizedBox(height: 16),
-      if (totals.received == 0 && totals.paid == 0)
+      if (!hasActivity && rejectedCount == 0)
         PrintPalSection(
           title: 'No orders in this period',
           children: [
@@ -245,7 +252,7 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
             ),
           ],
         )
-      else ...[
+      else if (hasActivity) ...[
         PrintPalSection(
           title: _metric.heading(totals),
           children: [
@@ -273,28 +280,34 @@ class _ShopAnalyticsState extends State<ShopAnalytics> {
         const SizedBox(height: 16),
         PrintPalSection(
           title: 'Order status',
+          children: [_StatusChart(totals: totals)],
+        ),
+      ],
+      if (totals.received > 0 || rejectedCount > 0) ...[
+        if (hasActivity) const SizedBox(height: 16),
+        PrintPalSection(
+          title: 'Rejection reasons',
           children: [
-            _StatusChart(
-              totals: totals,
-              onOpenRejected: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => RejectedOrdersScreen(
-                    orders: totals.rejectedOrders,
-                    dateRange: _formatRange(
-                      range.start,
-                      range.end,
-                      labels.formatShortDate,
+            if (rejectedCount > 0)
+              _CategoryBar(
+                label: 'Rejected orders',
+                count: rejectedCount,
+                isRejection: true,
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => RejectedOrdersScreen(
+                      orders: totals.rejectedOrders,
+                      dateRange: _formatRange(
+                        range.start,
+                        range.end,
+                        labels.formatShortDate,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
+            _RejectionChart(totals: totals),
           ],
-        ),
-        const SizedBox(height: 16),
-        PrintPalSection(
-          title: 'Rejection reasons',
-          children: [_RejectionChart(totals: totals)],
         ),
       ],
     ];
@@ -602,10 +615,9 @@ class _ActivityChart extends StatelessWidget {
 }
 
 class _StatusChart extends StatelessWidget {
-  const _StatusChart({required this.totals, required this.onOpenRejected});
+  const _StatusChart({required this.totals});
 
   final _AnalyticsTotals totals;
-  final VoidCallback onOpenRejected;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -617,7 +629,6 @@ class _StatusChart extends StatelessWidget {
             count: count,
             share: count / totals.received,
             isRejection: status == OrderStatus.rejected,
-            onTap: status == OrderStatus.rejected ? onOpenRejected : null,
           ),
     ],
   );
@@ -636,7 +647,7 @@ class _RejectionChart extends StatelessWidget {
         return byCount != 0 ? byCount : a.key.index.compareTo(b.key.index);
       });
     if (reasons.isEmpty) return const Text('No rejections in this period.');
-    final rejected = totals.statuses[OrderStatus.rejected]!;
+    final rejected = totals.rejectedOrders.length;
     return Column(
       children: [
         for (final reason in reasons)
@@ -655,14 +666,14 @@ class _CategoryBar extends StatelessWidget {
   const _CategoryBar({
     required this.label,
     required this.count,
-    required this.share,
     required this.isRejection,
+    this.share,
     this.onTap,
   });
 
   final String label;
   final int count;
-  final double share;
+  final double? share;
   final bool isRejection;
   final VoidCallback? onTap;
 
@@ -693,18 +704,18 @@ class _CategoryBar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 6),
-          ExcludeSemantics(
-            child: LinearProgressIndicator(
-              value: share,
-              minHeight: 8,
-              borderRadius: BorderRadius.circular(8),
-              backgroundColor: onTap == null
-                  ? colors.surfaceContainerLow
-                  : colors.surface,
-              color: isRejection ? colors.error : colors.primary,
+          if (share case final portion?) ...[
+            const SizedBox(height: 6),
+            ExcludeSemantics(
+              child: LinearProgressIndicator(
+                value: portion,
+                minHeight: 8,
+                borderRadius: BorderRadius.circular(8),
+                backgroundColor: colors.surfaceContainerLow,
+                color: isRejection ? colors.error : colors.primary,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
