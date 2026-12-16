@@ -17,7 +17,7 @@ flutter pub get
 flutter run --dart-define=PRINTPAL_FIREBASE_EMULATOR=true
 ```
 
-Register a customer account in PrintPal. For a staff account, open the Emulator Suite UI at `http://localhost:4000`, create an email and password user in Authentication, copy its UID, and create a Firestore document at `staff/<UID>`. The document itself grants staff access. Delete it to revoke access. Sign in with the staff account to open the shop queue.
+Register a customer account in PrintPal. For a staff account, open the Emulator Suite UI at `http://localhost:4000`, create an email and password user in Authentication, and copy its UID. In Firestore, create `staff/<UID>` with the Boolean field `individualAccount` set to `true`. Sign in with that account's email to open the shop queue.
 
 ## Use hosted Firebase with Cloudinary for PDFs
 
@@ -64,6 +64,15 @@ Create a customer account and place an order with a test PDF. The online Firebas
 
 To run on phones outside your laptop, host the PDF server at an HTTPS origin and set `PRINTPAL_PDF_SERVICE_URL` to that origin. If your project also has older Firebase Storage orders, add their bucket as `FIREBASE_STORAGE_BUCKET` to keep opening those PDFs.
 
+### Staff accounts and secret rotation
+
+1. Give each staff member an individual Firebase Authentication account with a verified email address. Before deploying these changes, add `individualAccount` as a Boolean set to `true` on `staff/<UID>` for each approved individual account. Existing staff documents require this field to grant access.
+2. Deploy the updated Firestore rules and, if you use Firebase Storage, the updated Storage rules. Restart the PDF server with the updated code and verify that an individual staff account can open the shop queue and its PDFs. Remove the old shared account's `staff/<UID>` document, disable that account, and revoke its Firebase refresh tokens.
+3. Generate a replacement Cloudinary API key in the same product environment. Set `CLOUDINARY_URL` through the host's secret manager and set `FIREBASE_PROJECT_ID` in the server environment. Start the hosted service with `npm run start:hosted`. Use Application Default Credentials from the hosting platform when available. For local development, keep the replacement URL in the ignored `pdf-server/.env` and use `npm start`.
+4. Confirm that the PDF service can upload and retrieve a test PDF with the replacement key. Disable every previously disclosed Cloudinary key that is still active.
+
+See [Cloudinary key rotation](https://cloudinary.com/documentation/developer_onboarding_faq_find_credentials) and [Firebase session revocation](https://firebase.google.com/docs/auth/admin/manage-sessions).
+
 ### Android pickup notifications
 
 Hosted Firebase builds configured with the Cloudinary PDF service can notify customers about ready orders, price revisions awaiting approval, and pickup confirmations that use a different time from the customer's request. A notification opens the corresponding order for its owner. Guests can receive updates for their current order.
@@ -74,7 +83,7 @@ Deploy the updated Firestore rules, restart the updated PDF server, and use the 
 
 1. In the [Firebase console](https://console.firebase.google.com/), register Android package `com.printpal.print_pal` and download its `google-services.json`. Enable Email/Password sign-in, create the default Firestore database, and set up the default Storage bucket. Hosted Cloud Storage requires the [Blaze plan](https://firebase.google.com/docs/storage/flutter/start#before_you_begin).
 2. Copy `firebase.local.example.json` to `firebase.local.json`. Use `project_info.project_id`, `project_info.project_number`, and `project_info.storage_bucket` for the project ID, sender ID, and bucket. Use the matching Android client's `client_info.mobilesdk_app_id` and `api_key[0].current_key` for the app ID and API key. If switching from Cloudinary, set the string value of `settings/pdfStorage.backend` in Firestore to `firebase` before placing new orders. Keep the PDF service running and its URL configured on builds that need to access existing Cloudinary orders.
-3. Deploy the included rules with `firebase deploy --only firestore:rules,storage --project YOUR_PROJECT_ID`. If Firebase asks for permission for Storage rules to read Firestore, grant that access. Enable **Anonymous** under **Authentication → Sign-in method** for guest checkout, then provision staff with a `staff/<UID>` document as above using the hosted console.
+3. Deploy the included rules with `firebase deploy --only firestore:rules,storage --project YOUR_PROJECT_ID`. If Firebase asks for permission for Storage rules to read Firestore, grant that access. Enable **Anonymous** under **Authentication → Sign-in method** for guest checkout, then grant individual staff access as described above.
 4. Run `flutter run --dart-define-from-file=firebase.local.json`. Use the same configuration on the customer and shop devices so their orders sync. Firestore stores order data and rates. Storage stores PDFs up to 20 MB.
 
 ## Run on one device

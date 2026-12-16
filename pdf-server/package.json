@@ -4,7 +4,8 @@
   "private": true,
   "engines": { "node": ">=22" },
   "scripts": {
-    "start": "node --env-file=.env server.mjs"
+    "start": "node --env-file=.env server.mjs",
+    "start:hosted": "node server.mjs"
   },
   "dependencies": {
     "cloudinary": "2.11.0",

@@ -12,8 +12,12 @@ service firebase.storage {
     }
 
     function staff() {
-      return request.auth != null && !guest() &&
-        firestore.exists(/databases/(default)/documents/staff/$(request.auth.uid));
+      return request.auth != null && !guest() && hasIndividualStaffGrant(request.auth.uid);
+    }
+
+    function hasIndividualStaffGrant(uid) {
+      let grant = firestore.get(/databases/(default)/documents/staff/$(uid));
+      return grant != null && grant.data.get('individualAccount', false) == true;
     }
 
     function orderPath(id) {

@@ -172,7 +172,7 @@ class _SignedInAccountState extends State<_SignedInAccount> {
               .collection('staff')
               .doc(widget.user.uid)
               .get(const GetOptions(source: Source.server));
-    final isStaff = staff?.exists ?? false;
+    final isStaff = staff?.data()?['individualAccount'] == true;
     final pdfService = cloudinaryServiceUri;
     return (
       repository: FirebaseOrderRepository(
@@ -356,9 +356,6 @@ class _SignInScreen extends StatefulWidget {
 
 enum _SignInAction { email, google, guest }
 
-const _staffUsername = 'printpal_admin';
-const _staffEmail = 'printpal-admin@printpal.invalid';
-
 final _emailParts = RegExp(r'^[^@\s.]+(?:\.[^@\s.]+)*@([^@\s]+)$');
 final _domainLabel = RegExp(
   r'^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$',
@@ -411,15 +408,13 @@ class _SignInScreenState extends State<_SignInScreen> {
       _error = null;
     });
     try {
-      final identifier = _email.text.trim();
+      final email = _email.text.trim();
       final password = _password.text;
       if (_registering) {
-        await widget.register(identifier, password);
+        await widget.register(email, password);
       } else {
         await widget.auth.signInWithEmailAndPassword(
-          email: identifier.toLowerCase() == _staffUsername
-              ? _staffEmail
-              : identifier,
+          email: email,
           password: password,
         );
       }
@@ -552,39 +547,20 @@ class _SignInScreenState extends State<_SignInScreen> {
           TextFormField(
             controller: _email,
             enabled: !_busy,
-            keyboardType: _registering
-                ? TextInputType.emailAddress
-                : TextInputType.text,
+            keyboardType: TextInputType.emailAddress,
             textInputAction: TextInputAction.next,
-            autofillHints: [
-              _registering ? AutofillHints.email : AutofillHints.username,
-            ],
+            autofillHints: const [AutofillHints.email],
             autocorrect: false,
             enableSuggestions: false,
             autovalidateMode: AutovalidateMode.onUnfocus,
             onChanged: _clearError,
-            decoration: InputDecoration(
-              labelText: _registering
-                  ? 'Email address'
-                  : 'Email or staff username',
-              prefixIcon: Icon(
-                _registering
-                    ? Icons.mail_outline_rounded
-                    : Icons.person_outline_rounded,
-              ),
+            decoration: const InputDecoration(
+              labelText: 'Email address',
+              prefixIcon: Icon(Icons.mail_outline_rounded),
             ),
-            validator: (value) {
-              final identifier = value?.trim() ?? '';
-              if (!_registering && identifier.toLowerCase() == _staffUsername) {
-                return null;
-              }
-              if (_isEmailAddress(identifier)) {
-                return null;
-              }
-              return _registering
-                  ? 'Enter a valid email address.'
-                  : 'Enter a valid email address or staff username.';
-            },
+            validator: (value) => _isEmailAddress(value?.trim() ?? '')
+                ? null
+                : 'Enter a valid email address.',
           ),
           const SizedBox(height: 16),
           TextFormField(

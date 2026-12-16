@@ -11,7 +11,7 @@ import { scheduleOrderNotifications } from './order-notifications.mjs';
 
 const { FIREBASE_PROJECT_ID, CLOUDINARY_URL } = process.env;
 if (!FIREBASE_PROJECT_ID || !CLOUDINARY_URL) {
-  throw new Error('Set FIREBASE_PROJECT_ID and CLOUDINARY_URL in pdf-server/.env.');
+  throw new Error('Set FIREBASE_PROJECT_ID and CLOUDINARY_URL in the PDF server environment.');
 }
 
 const app = initializeApp({
@@ -40,6 +40,10 @@ function assetId(uid, id, generation) {
 
 function finished(order) {
   return ['completed', 'rejected'].includes(order.status);
+}
+
+function hasIndividualStaffGrant(snapshot) {
+  return snapshot.get('individualAccount') === true;
 }
 
 async function authenticate(request) {
@@ -97,7 +101,7 @@ async function removePdf(publicId) {
 }
 
 async function put(request, uid, id, order, receipt, staff, guestOrder) {
-  if (staff && (await staff.get()).exists) throw new RequestError(403);
+  if (staff && hasIndividualStaffGrant(await staff.get())) throw new RequestError(403);
   const pdf = await readUpload(request);
   const generation = randomUUID();
   const publicId = assetId(uid, id, generation);
@@ -144,7 +148,7 @@ async function get(response, uid, id, orderRef, receipt, staff) {
   if (!order || order.pdfBackend !== 'cloudinary' || order.deleting) {
     throw new RequestError(404);
   }
-  if (order.ownerId !== uid && !(await staff.get()).exists) {
+  if (order.ownerId !== uid && !hasIndividualStaffGrant(await staff.get())) {
     throw new RequestError(403);
   }
   const upload = (await receipt.get()).data();
@@ -169,7 +173,7 @@ async function remove(uid, id, orderRef, receipt, staff) {
     const order = orderSnapshot.data();
     const upload = receiptSnapshot.data();
     if (order) {
-      if (!staff || !(await transaction.get(staff)).exists ||
+      if (!staff || !hasIndividualStaffGrant(await transaction.get(staff)) ||
           order.pdfBackend !== 'cloudinary' || !order.deleting || !finished(order) ||
           (upload && upload.ownerId !== order.ownerId)) {
         throw new RequestError(403);

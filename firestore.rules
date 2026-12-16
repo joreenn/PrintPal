@@ -11,8 +11,12 @@ service cloud.firestore {
     }
 
     function staff() {
-      return signedIn() && !guest() &&
-        exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+      return signedIn() && !guest() && hasIndividualStaffGrant(request.auth.uid);
+    }
+
+    function hasIndividualStaffGrant(uid) {
+      let grant = get(/databases/$(database)/documents/staff/$(uid));
+      return grant != null && grant.data.get('individualAccount', false) == true;
     }
 
     function owns(order) {
@@ -331,7 +335,7 @@ service cloud.firestore {
     }
 
     match /staff/{uid} {
-      // Firebase project admins provision staff documents through the console.
+      // Project admins explicitly grant access to individual staff accounts.
       allow get: if signedIn() && !guest() && request.auth.uid == uid;
     }
   }
